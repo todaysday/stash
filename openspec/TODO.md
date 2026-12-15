@@ -7,3 +7,5 @@
 - [ ] Fix the stale `app/server/env_test.go` expectation (`Pending services: text` vs current `Services to recreate: text`) and rerun `go test ./...` with the PostgreSQL Testcontainers fixture available; current full-suite run also stalled starting that fixture.
 
 - [ ] After deploying Stash first and PinProfit second, smoke-test the installed profile socket, root-owned manifest and privileged helper on a prepared host, including nested restore, lost-reply recovery and conflict handling. Offline Unix-socket bridge uses a test overlay and does not verify installed host permissions.
+
+- [ ] При живой приёмке обновлённых Stash и PinProfit проверить установленный привилегированный helper, root-owned manifest, вложенные дополнительные файлы, потерянный ответ и конфликт восстановления; изолированный Docker-тест использовал синтетический manifest и не подтверждает установленный сервис.

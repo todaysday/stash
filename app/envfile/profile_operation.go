@@ -254,12 +254,15 @@ func profileOperationTransaction(lockPath, profileRoot string, req profileOperat
 		return respond(true, "profile ID reservation released", "")
 	case "receipt":
 		if err := readReservation(); err != nil || reservation.OperationID != req.OperationID || reservation.ID != req.ID {
-			return respond(false, "no matching profile receipt", "")
+			return respond(false, "reservation does not match operation", "")
 		}
 		if reservation.State == "reserved" {
 			recovered, err := publishedDigest(root, req.ID, req.OperationID)
 			if err != nil {
-				return respond(false, "no matching profile receipt", "")
+				if _, statErr := root.Lstat(req.ID); errors.Is(statErr, os.ErrNotExist) {
+					return respond(false, "no matching profile receipt", "")
+				}
+				return respond(false, "profile exists or cannot be inspected; manual recovery required", "")
 			}
 			reservation.State, reservation.Digest = "published", recovered
 			if err := writeReservation(reservation); err != nil {
@@ -366,7 +369,11 @@ func profileOperationTransaction(lockPath, profileRoot string, req profileOperat
 				return respond(false, "cannot write profile files", "")
 			}
 		}
-		marker, _ := json.Marshal(map[string]string{"operation_id": req.OperationID, "id": req.ID, "digest": digest})
+		markerData := map[string]string{"operation_id": req.OperationID, "id": req.ID, "digest": digest}
+		if req.Action == "restore" {
+			markerData["action"] = "restore"
+		}
+		marker, _ := json.Marshal(markerData)
 		if err := writeStaged(stageRoot, ".stash-operation.json", marker); err != nil {
 			_ = stageRoot.Close()
 			return respond(false, "cannot write profile marker", "")
@@ -577,11 +584,38 @@ func publishedDigest(root *os.Root, id, operationID string) (string, error) {
 		OperationID string `json:"operation_id"`
 		ID          string `json:"id"`
 		Digest      string `json:"digest"`
+		Action      string `json:"action,omitempty"`
 	}
 	if err := DecodeJSON(io.LimitReader(markerFile, 4097), &marker); err != nil || marker.ID != id || marker.OperationID != operationID {
 		return "", errors.New("receipt marker mismatch")
 	}
+	if marker.Action != "" && marker.Action != "restore" {
+		return "", errors.New("invalid receipt action")
+	}
 	encoded := make(map[string]string)
+	if marker.Action == "" {
+		for _, name := range profileFiles {
+			info, err := profile.Lstat(name)
+			if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0027 != 0 || info.Size() > profileFileLimit(name) {
+				return "", errors.New("unsafe published profile file")
+			}
+			f, err := profile.Open(name)
+			if err != nil {
+				return "", err
+			}
+			b, err := io.ReadAll(io.LimitReader(f, profileFileLimit(name)+1))
+			_ = f.Close()
+			if err != nil || int64(len(b)) > profileFileLimit(name) {
+				return "", errors.New("cannot read published profile file")
+			}
+			encoded[name] = base64.StdEncoding.EncodeToString(b)
+		}
+		_, _, actual, err := operationFiles(encoded)
+		if err != nil || actual != marker.Digest {
+			return "", errors.New("published profile digest mismatch")
+		}
+		return marker.Digest, nil
+	}
 	var visit func(string, int) error
 	visit = func(dir string, depth int) error {
 		if depth > 8 {
@@ -637,9 +671,6 @@ func publishedDigest(root *os.Root, id, operationID string) (string, error) {
 		return "", err
 	}
 	_, _, actual, err := checkedOperationFiles(encoded, true)
-	if err != nil && len(encoded) == len(profileFiles) {
-		_, _, actual, err = operationFiles(encoded)
-	}
 	if err != nil || actual != marker.Digest {
 		return "", errors.New("published profile digest mismatch")
 	}

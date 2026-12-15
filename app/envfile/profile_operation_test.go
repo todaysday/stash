@@ -374,3 +374,57 @@ func TestRestoreRequestBoundFitsTransport(t *testing.T) {
 		t.Fatalf("request bound %d exceeds helper limit", maxWire)
 	}
 }
+
+func TestCreateReceiptIgnoresAddedFiles(t *testing.T) {
+	root := t.TempDir()
+	lock := filepath.Join(t.TempDir(), "lock")
+	if err := os.WriteFile(lock, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	files := operationTestFiles(t)
+	_, _, digest, err := operationFiles(files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := profileOperationRequest{Action: "reserve", ID: "created", OperationID: "create-1"}
+	if got := invokeOperation(t, lock, root, req); !got.OK {
+		t.Fatal(got)
+	}
+	req.Action, req.Files, req.Digest = "create", files, digest
+	if got := invokeOperation(t, lock, root, req); !got.OK {
+		t.Fatal(got)
+	}
+	if err := os.WriteFile(filepath.Join(root, "created", "extra.txt"), []byte("extra"), 0640); err != nil {
+		t.Fatal(err)
+	}
+	req.Action = "receipt"
+	if got := invokeOperation(t, lock, root, req); !got.OK || got.Digest != digest {
+		t.Fatalf("receipt: %+v", got)
+	}
+}
+
+func TestReceiptMissingOnlyForOwnedAbsentProfile(t *testing.T) {
+	root := t.TempDir()
+	lock := filepath.Join(t.TempDir(), "lock")
+	if err := os.WriteFile(lock, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	req := profileOperationRequest{Action: "restore_reserve", ID: "recover", OperationID: "op"}
+	if got := invokeOperation(t, lock, root, req); !got.OK {
+		t.Fatal(got)
+	}
+	req.Action = "receipt"
+	if got := invokeOperation(t, lock, root, req); got.Message != "no matching profile receipt" {
+		t.Fatal(got)
+	}
+	if err := os.Mkdir(filepath.Join(root, "recover"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if got := invokeOperation(t, lock, root, req); got.Message == "no matching profile receipt" || got.OK {
+		t.Fatal(got)
+	}
+	req.OperationID = "other"
+	if got := invokeOperation(t, lock, root, req); got.Message == "no matching profile receipt" || got.OK {
+		t.Fatal(got)
+	}
+}
