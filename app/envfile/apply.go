@@ -24,11 +24,17 @@ type ApplyRequest struct {
 	Expected map[string]string `json:"expected"`
 }
 
+type helperRequest struct {
+	ApplyRequest
+	Asset *AssetRequest `json:"asset,omitempty"`
+}
+
 type ApplyResult struct {
-	OK       bool     `json:"ok"`
-	Message  string   `json:"message"`
-	Applied  []string `json:"applied,omitempty"`
-	Deferred []string `json:"deferred,omitempty"`
+	OK       bool           `json:"ok"`
+	Message  string         `json:"message"`
+	Applied  []string       `json:"applied,omitempty"`
+	Deferred []string       `json:"deferred,omitempty"`
+	Asset    *AssetSnapshot `json:"asset,omitempty"`
 }
 
 type ApplyPolicy struct {
@@ -213,6 +219,10 @@ func (w *Workspace) finishApply(old, snapshots map[string][]byte) error {
 }
 
 func runHelper(ctx context.Context, request ApplyRequest) ApplyResult {
+	return callHelper(ctx, helperRequest{ApplyRequest: request})
+}
+
+func callHelper(ctx context.Context, request helperRequest) ApplyResult {
 	data, err := json.Marshal(request)
 	if err != nil {
 		return ApplyResult{Message: "Cannot prepare apply"}
@@ -240,8 +250,14 @@ func RunPrivileged(reader io.Reader, writer io.Writer) {
 	if os.Geteuid() != 0 || err != nil || uid < 1 || strconv.Itoa(uid) != caller {
 		return
 	}
-	var req ApplyRequest
-	if err := DecodeJSON(io.LimitReader(reader, 32769), &req); err != nil || len(req.Groups) == 0 {
+	const requestLimit = 12 << 20
+	payload, err := io.ReadAll(io.LimitReader(reader, requestLimit+1))
+	var req helperRequest
+	if err != nil || len(payload) > requestLimit || DecodeJSON(bytes.NewReader(payload), &req) != nil {
+		return
+	}
+	if req.Asset == nil && (len(req.Groups) == 0 || len(payload) > 32768) ||
+		req.Asset != nil && (len(req.Groups) != 0 || len(req.Expected) != 0) {
 		return
 	}
 	path := filepath.Join("/etc/stash-env/apply", caller+".json")
@@ -266,13 +282,17 @@ func RunPrivileged(reader io.Reader, writer io.Writer) {
 		return
 	}
 	defer unlock()
+	if req.Asset != nil {
+		result = handleAsset(manifest, uid, *req.Asset)
+		return
+	}
 
 	dir, err := os.MkdirTemp(policy.State, "env-")
 	if err != nil {
 		return
 	}
 	defer os.RemoveAll(dir)
-	env, services, err := stageInputs(dir, uid, manifest, policy, req)
+	env, services, err := stageInputs(dir, uid, manifest, policy, req.ApplyRequest)
 	if err != nil {
 		result.Message = err.Error()
 		return

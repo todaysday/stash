@@ -25,6 +25,13 @@ func (h *Handler) initEnvTemplate() error {
 	if err != nil {
 		return err
 	}
+	if _, err = h.tmpl.Parse(string(content)); err != nil {
+		return err
+	}
+	content, err = templatesFS.ReadFile("templates/env_file.html")
+	if err != nil {
+		return err
+	}
 	_, err = h.tmpl.Parse(string(content))
 	return err
 }
@@ -33,6 +40,8 @@ func (h *Handler) RegisterEnv(r *routegroup.Bundle) {
 	r.HandleFunc("GET /{$}", h.envIndex)
 	r.HandleFunc("POST /web/env/save", h.envSave)
 	r.HandleFunc("POST /web/env/apply", h.envApply)
+	r.HandleFunc("GET /web/env/files/{group}/{key}", h.envFileOpen)
+	r.HandleFunc("POST /web/env/files/{group}/{key}", h.envFileSave)
 }
 
 func (h *Handler) envScope(group string) string {
@@ -66,7 +75,7 @@ func (h *Handler) envAuthorizedPost(w http.ResponseWriter, r *http.Request) bool
 
 type envRow struct {
 	Key, Value, Description string
-	Exists, Secret          bool
+	Exists, Secret, File    bool
 	Choices                 []string
 }
 
@@ -163,11 +172,12 @@ func makeEnvRows(g envfile.Group, values map[string]string, filter string) []env
 			continue
 		}
 		value, exists := values[key]
+		_, file := g.FileAsset(key, value)
 		secret := g.Secret(key)
 		if secret {
 			value = ""
 		}
-		rows = append(rows, envRow{Key: key, Value: value, Description: examples[key], Secret: secret, Exists: exists, Choices: g.Choices[key]})
+		rows = append(rows, envRow{Key: key, Value: value, Description: examples[key], Secret: secret, Exists: exists, File: file, Choices: g.Choices[key]})
 	}
 	return rows
 }

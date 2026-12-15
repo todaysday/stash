@@ -1,0 +1,32 @@
+{{define "env_file.html"}}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{.Asset.Key}} · Stash</title>
+  <link rel="stylesheet" href="{{.BaseURL}}/static/style.css">
+</head>
+<body>
+<main class="container">
+  <p><a href="{{.BaseURL}}/">Back to settings</a></p>
+  <h1>{{.Asset.Key}}</h1>
+  {{if .Saved}}<p role="status">File saved. Recreate any running container that mounts it to use the new version.</p>{{end}}
+  {{if not .File.Exists}}<p>The file will be created when you save.</p>{{end}}
+  <form method="post" action="{{.BaseURL}}/web/env/files/{{.Group}}/{{.Asset.Key}}" {{if .Asset.Upload}}enctype="multipart/form-data"{{end}}>
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <input type="hidden" name="version" value="{{.File.Version}}">
+    {{if .Asset.Upload}}
+      {{if .File.Exists}}<p>Current file: {{.File.Size}} bytes.</p>{{end}}
+      <label>Replacement file <input name="file" type="file" {{if eq .Asset.Format "png"}}accept="image/png"{{end}} required></label>
+    {{else}}
+      <label for="file-content">File contents</label>
+      <textarea id="file-content" name="content" rows="26" cols="100" autocomplete="off" spellcheck="false">
+{{.File.Text}}</textarea>
+    {{end}}
+    <button class="btn btn-primary" type="submit">Save file</button>
+  </form>
+</main>
+</body>
+</html>
+{{end}}
