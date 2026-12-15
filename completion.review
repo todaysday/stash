@@ -38,6 +38,10 @@ Reviewed commented dotenv assignment parsing and profile-backed settings visibil
 
 Built and deployed Linux amd64 binary `72c4e49` to Datalix after confirming the active systemd unit and private Tailscale listener. Binary remains root-owned mode 0755; rollback copy is root-only under `/root/pinprofit-stash-env-rollback-72c4e49`. Service restarted active and reported revision `72c4e49`; private `/` redirects to login (HTTP 303), `/login` loads (HTTP 200). No authenticated session was used, so profile-specific rendered fields still need an authenticated smoke check; see `openspec/TODO.md`.
 
+## Top-level content profile navigation — 2026-12-16
+
+Deployed pushed Stash commit `5d283b96bc493ec63da7005cc0161bc510bddec0` as Linux amd64 binary to Datalix. Service is active and reports revision `5d283b9`; private `/` redirects to login (HTTP 303) and `/login` loads (HTTP 200). Binary mode and ownership remain root-owned 0755; root-only rollback copy is `/root/pinprofit-stash-env-rollback-5d283b9`. No authentication bypass or Apply action used. Authenticated profile-page rendering remains unverified; see `openspec/TODO.md`.
+
 ## Content-profile section placement — 2026-12-16
 
 Moved profile navigation into one section above service groups. Preserved service-specific explanations and unrelated workspace fallback; section appears to users who can read profile-backed settings, and its single management link still requires write access to `text_generator`. Code Simplifier reviewed the changed rendering and test logic; no further clarity improvements found. `go test ./app/envfile ./app/server/web ./app/server` passed, including one-link, section-order, read-only visibility, and no-profile assertions. Live rollout remains pending in `openspec/TODO.md`.

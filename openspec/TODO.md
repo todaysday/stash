@@ -1,8 +1,9 @@
 # Follow-up
 
-- [ ] Deploy the content-profile navigation section and confirm authenticated UI shows it once above service groups, with the management link only for users who can write `text_generator` settings. No rollout performed for this UI change.
+- [x] Deploy the content-profile navigation section on Datalix in binary `5d283b9`; service is active and the private login gate is verified below.
+- [ ] With an authorized account, confirm the section appears once above service groups and the management link only appears for users who can write `text_generator` settings.
 
-- [x] Deploy updated profile settings UI on Datalix. Binary `72c4e49` is active; private Tailscale `/` redirects to login (HTTP 303), `/login` loads (HTTP 200), with no auth bypass. Rollback copy is root-only at `/root/pinprofit-stash-env-rollback-72c4e49`.
+- [x] Deploy updated profile settings UI and top-level content profile navigation on Datalix. Binary `5d283b9` is active; private Tailscale `/` redirects to login (HTTP 303), `/login` loads (HTTP 200), with no auth bypass. Rollback copy is root-only at `/root/pinprofit-stash-env-rollback-5d283b9`.
 - [ ] With an authorized account, smoke-test rendered profile-specific fields on Datalix. No authenticated session was used during deployment validation.
 - [ ] Verify the privileged profile helper and Stash UI on a prepared test installation: create a profile, save JSON/TXT/PNG, reject stale versions and unauthorized or symlink paths, and confirm files are visible to PinProfit consumers without recreation. Requires separate live acceptance authorization.
 - [ ] Install the restricted Stash profile socket and verify Unix group access and denial, fixed `/etc/pinprofit/demo/env-manager.json` and `text_generator` arguments, writable `/run/pinprofit-env` lock plus profile root, bounded request handling, and controller-to-Stash receipt recovery on a prepared test host. Linux Go package tests and two Python-to-Stash bridge tests passed on Voyar, but no installed socket or host-permission acceptance has run.
