@@ -1,0 +1,5 @@
+# Completion review
+
+- Reviewed the content-profile editor, helper path and ownership checks, and manifest integration. Simplified profile field listing while preserving behavior.
+- Added filesystem coverage for profile directory creation, file saves, stale versions, and symlink rejection.
+- Local privileged-helper and live UI acceptance remain pending; see openspec/TODO.md.

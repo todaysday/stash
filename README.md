@@ -1146,3 +1146,7 @@ docker-compose up -d
 ## License
 
 MIT License - see [LICENSE](LICENSE) for details.
+
+### Content profile editor
+
+An ENV group may set `profile_root` to an absolute, root-owned directory for content profiles. Its directory group must be readable by the PinProfit processes; use mode `0750`. The group’s existing ENV write permission controls profile creation and editing. Profile changes are visible through the parent directory mount; they do not require an ENV apply. Create a lowercase ID in **Manage content profiles**, then fill each JSON and text file and upload the three PNG references. Missing and malformed files are marked in the list. The PinProfit profile loader performs full semantic and cross-profile validation before a profile can run. File saves reject stale versions and use atomic replacement. Do not place secrets in profiles.

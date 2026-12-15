@@ -1,0 +1,12 @@
+{{define "env_profiles.html"}}
+<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><title>Content profiles · Stash</title><link rel="stylesheet" href="{{.BaseURL}}/static/style.css"></head><body><main class="container">
+<p><a href="{{.BaseURL}}/">Back to settings</a></p><h1>Content profiles</h1>
+<p>Missing and invalid files are shown below. Complete validation occurs before use.</p>
+<form method="post" action="{{.BaseURL}}/web/env/profiles/{{.Group}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><label>New profile ID <input name="id" pattern="[a-z0-9][a-z0-9_-]*" required></label><button class="btn" type="submit">Create</button></form>
+{{range .Profiles}}<section><h2>{{.ID}}</h2><ul>{{$id := .ID}}{{range .Files}}<li><a href="{{$.BaseURL}}/web/env/profiles/{{$.Group}}/{{$id}}/{{.Key}}">{{.Path}}</a>{{if .Error}} · {{.Error}}{{end}}</li>{{end}}</ul></section>{{end}}
+</main></body></html>{{end}}
+{{define "env_profile_file.html"}}
+<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><title>{{.ID}} · {{.Field}} · Stash</title><link rel="stylesheet" href="{{.BaseURL}}/static/style.css"></head><body><main class="container">
+<p><a href="{{.BaseURL}}/web/env/profiles/{{.Group}}">Back to profiles</a></p><h1>{{.ID}} · {{.Field}}</h1>{{if .Saved}}<p role="status">Saved.</p>{{end}}{{if not .Asset.Exists}}<p>File will be created on save.</p>{{end}}
+<form method="post" action="{{.BaseURL}}/web/env/profiles/{{.Group}}/{{.ID}}/{{.Field}}" {{if .Upload}}enctype="multipart/form-data"{{end}}><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="version" value="{{.Asset.Version}}">
+{{if .Upload}}<label>PNG <input type="file" name="file" accept="image/png" required></label>{{else}}<label>File contents <textarea name="content" rows="26" cols="100" spellcheck="false">{{.Asset.Text}}</textarea></label>{{end}}<button class="btn btn-primary">Save file</button></form></main></body></html>{{end}}

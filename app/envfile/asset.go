@@ -128,6 +128,11 @@ func editAsset(scopePath string, asset Asset, req AssetRequest) (AssetSnapshot, 
 		trustedPath(filepath.Dir(scopePath)) != nil {
 		return AssetSnapshot{}, directoryError
 	}
+	return editAssetScope(scopePath, scopeInfo, asset, req)
+}
+
+func editAssetScope(scopePath string, scopeInfo os.FileInfo, asset Asset, req AssetRequest) (AssetSnapshot, error) {
+	directoryError := errors.New("Managed file directory is unavailable or unsafe")
 	uid, gid, ok := fileIDs(scopeInfo)
 	if !ok {
 		return AssetSnapshot{}, directoryError

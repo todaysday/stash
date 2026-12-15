@@ -22,15 +22,16 @@ const maxFile = 1 << 20
 var identifier = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,62}$`)
 
 type Group struct {
-	ID         string              `json:"id"`
-	Label      string              `json:"label"`
-	File       string              `json:"file"`
-	Example    string              `json:"example,omitempty"`
-	Services   []string            `json:"services"`
-	Secrets    []string            `json:"secrets,omitempty"`
-	Choices    map[string][]string `json:"choices,omitempty"`
-	FileRoot   string              `json:"file_root,omitempty"`
-	FilePrefix string              `json:"file_prefix,omitempty"`
+	ID          string              `json:"id"`
+	Label       string              `json:"label"`
+	File        string              `json:"file"`
+	Example     string              `json:"example,omitempty"`
+	Services    []string            `json:"services"`
+	Secrets     []string            `json:"secrets,omitempty"`
+	Choices     map[string][]string `json:"choices,omitempty"`
+	ProfileRoot string              `json:"profile_root,omitempty"`
+	FileRoot    string              `json:"file_root,omitempty"`
+	FilePrefix  string              `json:"file_prefix,omitempty"`
 }
 
 func (g Group) Secret(key string) bool {
@@ -62,6 +63,7 @@ func LoadManifest(path string) (Manifest, error) {
 	for _, g := range m.Groups {
 		if !identifier.MatchString(g.ID) || groups[g.ID] || files[g.File] || !absolute(g.File) ||
 			g.Example != "" && !absolute(g.Example) || len(g.Services) == 0 ||
+			g.ProfileRoot != "" && !absolute(g.ProfileRoot) ||
 			g.FileRoot != "" && !absolute(g.FileRoot) ||
 			g.FilePrefix != "" && (g.FileRoot == "" || !absolute(g.FilePrefix)) {
 			return m, errors.New("invalid or duplicate ENV group")

@@ -28,6 +28,13 @@ func (h *Handler) initEnvTemplate() error {
 	if _, err = h.tmpl.Parse(string(content)); err != nil {
 		return err
 	}
+	content, err = templatesFS.ReadFile("templates/env_profiles.html")
+	if err != nil {
+		return err
+	}
+	if _, err = h.tmpl.Parse(string(content)); err != nil {
+		return err
+	}
 	content, err = templatesFS.ReadFile("templates/env_file.html")
 	if err != nil {
 		return err
@@ -40,6 +47,10 @@ func (h *Handler) RegisterEnv(r *routegroup.Bundle) {
 	r.HandleFunc("GET /{$}", h.envIndex)
 	r.HandleFunc("POST /web/env/save", h.envSave)
 	r.HandleFunc("POST /web/env/apply", h.envApply)
+	r.HandleFunc("GET /web/env/profiles/{group}", h.profilesList)
+	r.HandleFunc("POST /web/env/profiles/{group}", h.profilesCreate)
+	r.HandleFunc("GET /web/env/profiles/{group}/{id}/{field}", h.profileOpen)
+	r.HandleFunc("POST /web/env/profiles/{group}/{id}/{field}", h.profileSave)
 	r.HandleFunc("GET /web/env/files/{group}/{key}", h.envFileOpen)
 	r.HandleFunc("POST /web/env/files/{group}/{key}", h.envFileSave)
 }

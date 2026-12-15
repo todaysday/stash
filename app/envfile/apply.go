@@ -26,7 +26,8 @@ type ApplyRequest struct {
 
 type helperRequest struct {
 	ApplyRequest
-	Asset *AssetRequest `json:"asset,omitempty"`
+	Asset   *AssetRequest   `json:"asset,omitempty"`
+	Profile *ProfileRequest `json:"profile,omitempty"`
 }
 
 type ApplyResult struct {
@@ -34,6 +35,7 @@ type ApplyResult struct {
 	Message  string         `json:"message"`
 	Applied  []string       `json:"applied,omitempty"`
 	Deferred []string       `json:"deferred,omitempty"`
+	Profile  *ProfileResult `json:"profile,omitempty"`
 	Asset    *AssetSnapshot `json:"asset,omitempty"`
 }
 
@@ -256,8 +258,9 @@ func RunPrivileged(reader io.Reader, writer io.Writer) {
 	if err != nil || len(payload) > requestLimit || DecodeJSON(bytes.NewReader(payload), &req) != nil {
 		return
 	}
-	if req.Asset == nil && (len(req.Groups) == 0 || len(payload) > 32768) ||
-		req.Asset != nil && (len(req.Groups) != 0 || len(req.Expected) != 0) {
+	if req.Asset != nil && req.Profile != nil ||
+		req.Asset == nil && req.Profile == nil && (len(req.Groups) == 0 || len(payload) > 32768) ||
+		(req.Asset != nil || req.Profile != nil) && (len(req.Groups) != 0 || len(req.Expected) != 0) {
 		return
 	}
 	path := filepath.Join("/etc/stash-env/apply", caller+".json")
@@ -282,6 +285,10 @@ func RunPrivileged(reader io.Reader, writer io.Writer) {
 		return
 	}
 	defer unlock()
+	if req.Profile != nil {
+		result = handleProfile(manifest, uid, *req.Profile)
+		return
+	}
 	if req.Asset != nil {
 		result = handleAsset(manifest, uid, *req.Asset)
 		return
