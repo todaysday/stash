@@ -98,16 +98,15 @@ type envGroup struct {
 	Write           bool
 	Pending         bool
 	ProfileSettings bool
-	ProfileLink     bool
 }
 
 type envPage struct {
-	BaseURL, Title, User, CSRF, Query, Versions, Error string
-	History                                            []envfile.Status
-	Groups                                             []envGroup
-	PendingGroups                                      []string
-	Affected                                           []string
-	Apply, Rollback                                    bool
+	BaseURL, Title, User, CSRF, Query, Versions, Error   string
+	History                                              []envfile.Status
+	Groups                                               []envGroup
+	PendingGroups                                        []string
+	Affected                                             []string
+	Apply, Rollback, ProfileSettingsSection, ProfileLink bool
 }
 
 func (h *Handler) envIndex(w http.ResponseWriter, r *http.Request) {
@@ -129,6 +128,7 @@ func (h *Handler) renderEnv(w http.ResponseWriter, r *http.Request, code int, me
 	profileGroup, profileSettings := h.Env.Group("text_generator")
 	profileSettings = profileSettings && profileGroup.ProfileRoot != ""
 	profileLink := profileSettings && h.Auth.CheckUserPermission(user, h.envScope("text_generator"), true)
+	profileSection := profileLink
 	for _, g := range h.Env.Groups {
 		scope := h.envScope(g.ID)
 		write := h.Auth.CheckUserPermission(user, scope, true)
@@ -142,8 +142,11 @@ func (h *Handler) renderEnv(w http.ResponseWriter, r *http.Request, code int, me
 		if !h.Auth.CheckUserPermission(user, scope, false) {
 			continue
 		}
+		if profileSettings && isProfileSettingsGroup(g.ID) {
+			profileSection = true
+		}
 		display := envGroup{Group: g, Write: write, Pending: dirty,
-			ProfileSettings: profileSettings && isProfileSettingsGroup(g.ID), ProfileLink: profileLink}
+			ProfileSettings: profileSettings && isProfileSettingsGroup(g.ID)}
 		snap, err := envfile.ReadFile(g.File)
 		if err != nil {
 			display.Error = err.Error()
@@ -161,6 +164,8 @@ func (h *Handler) renderEnv(w http.ResponseWriter, r *http.Request, code int, me
 	slices.Sort(page.Affected)
 	page.Affected = slices.Compact(page.Affected)
 	page.Apply, page.Rollback = apply, rollback
+	page.ProfileSettingsSection = profileSection
+	page.ProfileLink = profileLink
 	allReadable := len(page.Groups) == len(h.Env.Groups)
 	for _, status := range h.Env.History() {
 		if status.Group != "" && h.Auth.CheckUserPermission(user, h.envScope(status.Group), false) ||

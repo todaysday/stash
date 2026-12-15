@@ -1,5 +1,7 @@
 # Follow-up
 
+- [ ] Deploy the content-profile navigation section and confirm authenticated UI shows it once above service groups, with the management link only for users who can write `text_generator` settings. No rollout performed for this UI change.
+
 - [x] Deploy updated profile settings UI on Datalix. Binary `72c4e49` is active; private Tailscale `/` redirects to login (HTTP 303), `/login` loads (HTTP 200), with no auth bypass. Rollback copy is root-only at `/root/pinprofit-stash-env-rollback-72c4e49`.
 - [ ] With an authorized account, smoke-test rendered profile-specific fields on Datalix. No authenticated session was used during deployment validation.
 - [ ] Verify the privileged profile helper and Stash UI on a prepared test installation: create a profile, save JSON/TXT/PNG, reject stale versions and unauthorized or symlink paths, and confirm files are visible to PinProfit consumers without recreation. Requires separate live acceptance authorization.
