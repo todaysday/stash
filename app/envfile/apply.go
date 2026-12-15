@@ -31,12 +31,14 @@ type helperRequest struct {
 }
 
 type ApplyResult struct {
-	OK       bool           `json:"ok"`
-	Message  string         `json:"message"`
-	Applied  []string       `json:"applied,omitempty"`
-	Deferred []string       `json:"deferred,omitempty"`
-	Profile  *ProfileResult `json:"profile,omitempty"`
-	Asset    *AssetSnapshot `json:"asset,omitempty"`
+	FileChecked        bool           `json:"file_checked,omitempty"`
+	FileWriteAttempted bool           `json:"file_write_attempted,omitempty"`
+	OK                 bool           `json:"ok"`
+	Message            string         `json:"message"`
+	Applied            []string       `json:"applied,omitempty"`
+	Deferred           []string       `json:"deferred,omitempty"`
+	Profile            *ProfileResult `json:"profile,omitempty"`
+	Asset              *AssetSnapshot `json:"asset,omitempty"`
 }
 
 type ApplyPolicy struct {
@@ -56,13 +58,17 @@ func (w *Workspace) Pending() (map[string]string, error) {
 	}
 	result := make(map[string]string)
 	retry := w.retryGroups()
+	assets, err := w.pendingFiles()
+	if err != nil {
+		return nil, err
+	}
 	for _, g := range w.Groups {
 		snap, err := ReadFile(g.File)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", g.ID, err)
 		}
-		if !bytes.Equal(snap.Data, saved[g.ID]) || slices.Contains(retry, g.ID) {
-			result[g.ID] = Digest(snap.Data)
+		if !bytes.Equal(snap.Data, saved[g.ID]) || slices.Contains(retry, g.ID) || assets[g.ID] != "" {
+			result[g.ID] = pendingVersion(snap.Data, assets[g.ID])
 		}
 	}
 	return result, nil
@@ -78,11 +84,16 @@ func (w *Workspace) HasRollback() bool {
 func (w *Workspace) Apply(ctx context.Context, rollback bool, confirmed map[string]string) (ApplyResult, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	operationUnlock, err := Lock(filepath.Join(w.state, "operations.lock"))
+	if err != nil {
+		return ApplyResult{}, err
+	}
+	defer operationUnlock()
 	unlock, err := Lock(w.Lock)
 	if err != nil {
 		return ApplyResult{}, err
 	}
-	request, snapshots, err := w.prepareApply(rollback, confirmed)
+	request, snapshots, assetVersions, err := w.prepareApply(rollback, confirmed)
 	unlock()
 	if err != nil {
 		return ApplyResult{}, err
@@ -99,7 +110,10 @@ func (w *Workspace) Apply(ctx context.Context, rollback bool, confirmed map[stri
 		if err := w.finishApply(old, snapshots); err != nil {
 			result.OK = false
 			result.Message = "Containers updated, but recording the applied version failed"
-		} else if err := os.Remove(filepath.Join(w.state, "retry.json")); err != nil {
+		} else if err := w.clearPendingFiles(assetVersions); err != nil {
+			result.OK = false
+			result.Message = "Containers updated, but file pending status could not be cleared"
+		} else if err := os.Remove(filepath.Join(w.state, "retry.json")); err != nil && !errors.Is(err, os.ErrNotExist) {
 			result.OK = false
 			result.Message = "Containers updated, but pending status could not be cleared"
 		}
@@ -116,33 +130,37 @@ func (w *Workspace) retryGroups() []string {
 	return retry
 }
 
-func (w *Workspace) prepareApply(rollback bool, confirmed map[string]string) (ApplyRequest, map[string][]byte, error) {
+func (w *Workspace) prepareApply(rollback bool, confirmed map[string]string) (ApplyRequest, map[string][]byte, map[string]string, error) {
 	applied, err := w.Applied()
 	if err != nil {
-		return ApplyRequest{}, nil, errors.New("applied baseline is unavailable")
+		return ApplyRequest{}, nil, nil, errors.New("applied baseline is unavailable")
 	}
 	current := make(map[string]Snapshot, len(w.Groups))
 	pending := make(map[string]string)
 	retry := w.retryGroups()
+	assets, err := w.pendingFiles()
+	if err != nil {
+		return ApplyRequest{}, nil, nil, err
+	}
 	for _, g := range w.Groups {
 		snap, err := ReadFile(g.File)
 		if err != nil {
-			return ApplyRequest{}, nil, fmt.Errorf("%s: %w", g.ID, err)
+			return ApplyRequest{}, nil, nil, fmt.Errorf("%s: %w", g.ID, err)
 		}
 		current[g.ID] = snap
-		if !bytes.Equal(snap.Data, applied[g.ID]) || slices.Contains(retry, g.ID) {
-			pending[g.ID] = Digest(snap.Data)
+		if !bytes.Equal(snap.Data, applied[g.ID]) || slices.Contains(retry, g.ID) || assets[g.ID] != "" {
+			pending[g.ID] = pendingVersion(snap.Data, assets[g.ID])
 		}
 	}
 	if !equalVersions(confirmed, pending) {
-		return ApplyRequest{}, nil, ErrVersion
+		return ApplyRequest{}, nil, nil, ErrVersion
 	}
 
 	target := applied
 	if rollback && len(pending) == 0 {
 		target = nil
 		if err := ReadJSON(filepath.Join(w.state, "rollback.json"), &target); err != nil {
-			return ApplyRequest{}, nil, errors.New("no retained applied version to restore")
+			return ApplyRequest{}, nil, nil, errors.New("no retained applied version to restore")
 		}
 	}
 	request := ApplyRequest{Expected: make(map[string]string)}
@@ -155,7 +173,7 @@ func (w *Workspace) prepareApply(rollback bool, confirmed map[string]string) (Ap
 	if len(request.Groups) > 0 {
 		data, _ := json.Marshal(request.Groups)
 		if err := w.saveState("retry.json", data); err != nil {
-			return ApplyRequest{}, nil, errors.New("cannot record pending apply")
+			return ApplyRequest{}, nil, nil, errors.New("cannot record pending apply")
 		}
 	}
 	snapshots := make(map[string][]byte)
@@ -166,7 +184,7 @@ func (w *Workspace) prepareApply(rollback bool, confirmed map[string]string) (Ap
 		if rollback {
 			data, exists := target[g.ID]
 			if !exists {
-				return ApplyRequest{}, nil, errors.New("retained baseline is incomplete")
+				return ApplyRequest{}, nil, nil, errors.New("retained baseline is incomplete")
 			}
 			if bytes.Equal(snap.Data, data) {
 				if _, dirty := pending[g.ID]; dirty {
@@ -181,7 +199,7 @@ func (w *Workspace) prepareApply(rollback bool, confirmed map[string]string) (Ap
 					}
 				}
 				_ = w.record(Status{Message: "Rollback could not restore all files; review pending changes"})
-				return ApplyRequest{}, nil, errors.New("rollback file replacement failed; review pending changes")
+				return ApplyRequest{}, nil, nil, errors.New("rollback file replacement failed; review pending changes")
 			}
 			restored = append(restored, g)
 			snap.Data = data
@@ -191,7 +209,7 @@ func (w *Workspace) prepareApply(rollback bool, confirmed map[string]string) (Ap
 		request.Expected[g.ID] = Digest(snap.Data)
 		snapshots[g.ID] = snap.Data
 	}
-	return request, snapshots, nil
+	return request, snapshots, assets, nil
 }
 
 func equalVersions(a, b map[string]string) bool {
@@ -286,11 +304,17 @@ func RunPrivileged(reader io.Reader, writer io.Writer) {
 	}
 	defer unlock()
 	if req.Profile != nil {
+		var attempted bool
+		req.Profile.attempted = &attempted
 		result = handleProfile(manifest, uid, *req.Profile)
+		result.FileChecked, result.FileWriteAttempted = true, attempted
 		return
 	}
 	if req.Asset != nil {
+		var attempted bool
+		req.Asset.attempted = &attempted
 		result = handleAsset(manifest, uid, *req.Asset)
+		result.FileChecked, result.FileWriteAttempted = true, attempted
 		return
 	}
 

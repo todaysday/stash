@@ -103,6 +103,7 @@ type envPage struct {
 	BaseURL, Title, User, CSRF, Query, Versions, Error string
 	History                                            []envfile.Status
 	Groups                                             []envGroup
+	PendingGroups                                      []string
 	Affected                                           []string
 	Apply, Rollback                                    bool
 }
@@ -146,9 +147,11 @@ func (h *Handler) renderEnv(w http.ResponseWriter, r *http.Request, code int, me
 		}
 		page.Groups = append(page.Groups, display)
 		if dirty {
+			page.PendingGroups = append(page.PendingGroups, g.Label)
 			page.Affected = append(page.Affected, g.Services...)
 		}
 	}
+	slices.Sort(page.PendingGroups)
 	slices.Sort(page.Affected)
 	page.Affected = slices.Compact(page.Affected)
 	page.Apply, page.Rollback = apply, rollback
@@ -204,7 +207,7 @@ func (h *Handler) envSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	action := r.PostForm.Get("action")
-	if action != "save" && action != "save-apply" && action != "delete" {
+	if action != "save" && action != "delete" {
 		http.Error(w, "Unknown action", http.StatusBadRequest)
 		return
 	}
@@ -217,11 +220,7 @@ func (h *Handler) envSave(w http.ResponseWriter, r *http.Request) {
 		h.renderEnv(w, r, status, err.Error())
 		return
 	}
-	target := h.url("/")
-	if action == "save-apply" {
-		target += "#apply"
-	}
-	http.Redirect(w, r, target, http.StatusSeeOther)
+	http.Redirect(w, r, h.url("/"), http.StatusSeeOther)
 }
 
 func (h *Handler) envApply(w http.ResponseWriter, r *http.Request) {

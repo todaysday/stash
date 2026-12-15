@@ -71,11 +71,13 @@ func (a Asset) Limit() int64 {
 }
 
 type AssetRequest struct {
-	Group   string `json:"group"`
-	Key     string `json:"key"`
-	Save    bool   `json:"save,omitempty"`
-	Version string `json:"version,omitempty"`
-	Data    []byte `json:"data,omitempty"`
+	validateCurrent bool
+	attempted       *bool
+	Group           string `json:"group"`
+	Key             string `json:"key"`
+	Save            bool   `json:"save,omitempty"`
+	Version         string `json:"version,omitempty"`
+	Data            []byte `json:"data,omitempty"`
 }
 
 type AssetSnapshot struct {
@@ -86,11 +88,34 @@ type AssetSnapshot struct {
 }
 
 func (w *Workspace) ManagedFile(ctx context.Context, req AssetRequest) ApplyResult {
+	var previous map[string]string
 	if req.Save {
 		w.mu.Lock()
 		defer w.mu.Unlock()
+		unlock, err := Lock(filepath.Join(w.state, "operations.lock"))
+		if err != nil {
+			return ApplyResult{Message: "Installation is busy"}
+		}
+		defer unlock()
+		previous, err = w.pendingFiles()
+		if err != nil {
+			return ApplyResult{Message: "Cannot read pending file status"}
+		}
+		if err := w.markPendingFile(req.Group); err != nil {
+			return ApplyResult{Message: "Cannot record pending file change"}
+		}
 	}
 	result := callHelper(ctx, helperRequest{Asset: &req})
+	if req.Save && result.FileChecked && !result.FileWriteAttempted {
+		if err := w.restorePendingFile(req.Group, previous); err != nil {
+			return ApplyResult{Message: "Cannot restore pending file status"}
+		}
+	}
+	if req.Save && !result.OK && (!result.FileChecked || result.FileWriteAttempted) {
+		if group, ok := w.Group(req.Group); ok && group.RecreateOnFileChange {
+			result.Message += "; file changes may remain pending"
+		}
+	}
 	if req.Save && result.OK {
 		_ = w.record(Status{Message: "File saved", Group: req.Group, Key: req.Key})
 	}
@@ -191,6 +216,11 @@ func editAssetIn(root *os.Root, asset Asset, req AssetRequest, uid, gid int) (As
 		}
 	}
 	if !req.Save {
+		if req.validateCurrent && current.Info != nil {
+			if err := validateAsset(asset, current.Data); err != nil {
+				return snapshot, err
+			}
+		}
 		return snapshot, nil
 	}
 	if req.Version != snapshot.Version {
@@ -200,6 +230,9 @@ func editAssetIn(root *os.Root, asset Asset, req AssetRequest, uid, gid int) (As
 		return AssetSnapshot{}, err
 	}
 	if !snapshot.Exists || !bytes.Equal(req.Data, current.Data) {
+		if req.attempted != nil {
+			*req.attempted = true
+		}
 		if err := writeAsset(root, name, req.Data, current, uid, gid, asset.Limit()); err != nil {
 			return AssetSnapshot{}, err
 		}

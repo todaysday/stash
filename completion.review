@@ -3,3 +3,11 @@
 - Reviewed the content-profile editor, helper path and ownership checks, and manifest integration. Simplified profile field listing while preserving behavior.
 - Added filesystem coverage for profile directory creation, file saves, stale versions, and symlink rejection.
 - Local privileged-helper and live UI acceptance remain pending; see openspec/TODO.md.
+
+## Account content profiles review — 2026-12-15
+
+Stash review fixes reuse the shared environment upload parser and validate stored profile assets from the bytes already read for listing. Ranked findings and verdicts: `../account-profiles-review.json`. Focused `go test ./app/envfile ./app/server/web` and the Compose check passed. Automatic versioned refresh and rollback for assets atomically replaced beneath active Compose mounts remain deferred; see `openspec/TODO.md`.
+
+## Managed file Apply — 2026-12-15
+
+This supersedes the deferred Google asset refresh note above. File changes in groups configured for recreation enter the existing pending state; one global Apply recreates mapped running services. Rollback restores env only and leaves file contents current. Offline `go test ./app/envfile ./app/server/web` and PinProfit `deploy/compose/check-model.sh` passed. Live privileged helper, actual service recreation and persistence across a host restart remain unverified; see `openspec/TODO.md`.

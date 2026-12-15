@@ -2,7 +2,6 @@ package envfile
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -25,12 +24,13 @@ var profileFiles = map[string]string{
 }
 
 type ProfileRequest struct {
-	Group   string `json:"group"`
-	ID      string `json:"id,omitempty"`
-	Field   string `json:"field,omitempty"`
-	Action  string `json:"action"`
-	Version string `json:"version,omitempty"`
-	Data    []byte `json:"data,omitempty"`
+	attempted *bool
+	Group     string `json:"group"`
+	ID        string `json:"id,omitempty"`
+	Field     string `json:"field,omitempty"`
+	Action    string `json:"action"`
+	Version   string `json:"version,omitempty"`
+	Data      []byte `json:"data,omitempty"`
 }
 type ProfileFile struct {
 	Key, Path, Error string
@@ -46,11 +46,34 @@ type ProfileResult struct {
 }
 
 func (w *Workspace) Profiles(ctx context.Context, req ProfileRequest) ApplyResult {
+	var previous map[string]string
 	if req.Action != "list" && req.Action != "read" {
 		w.mu.Lock()
 		defer w.mu.Unlock()
+		unlock, err := Lock(filepath.Join(w.state, "operations.lock"))
+		if err != nil {
+			return ApplyResult{Message: "Installation is busy"}
+		}
+		defer unlock()
+		previous, err = w.pendingFiles()
+		if err != nil {
+			return ApplyResult{Message: "Cannot read pending file status"}
+		}
+		if err := w.markPendingFile(req.Group); err != nil {
+			return ApplyResult{Message: "Cannot record pending file change"}
+		}
 	}
 	result := callHelper(ctx, helperRequest{Profile: &req})
+	if previous != nil && result.FileChecked && !result.FileWriteAttempted {
+		if err := w.restorePendingFile(req.Group, previous); err != nil {
+			return ApplyResult{Message: "Cannot restore pending file status"}
+		}
+	}
+	if !result.OK && (req.Action == "save" || req.Action == "create") && (!result.FileChecked || result.FileWriteAttempted) {
+		if group, ok := w.Group(req.Group); ok && group.RecreateOnFileChange {
+			result.Message += "; file changes may remain pending"
+		}
+	}
 	if result.OK && (req.Action == "save" || req.Action == "create") {
 		_ = w.record(Status{Message: "Profile saved", Group: req.Group, Key: req.ID})
 	}
@@ -101,14 +124,12 @@ func handleProfile(m Manifest, caller int, req ProfileRequest) ApplyResult {
 			p := ProfileEntry{ID: entry.Name()}
 			for _, key := range keys {
 				a := profileAsset(g.ProfileRoot, p.ID, key)
-				snap, err := editAsset(g.ProfileRoot, a, AssetRequest{})
+				snap, err := editAsset(g.ProfileRoot, a, AssetRequest{validateCurrent: true})
 				f := ProfileFile{Key: key, Path: profileFiles[key], Exists: snap.Exists}
 				if err != nil {
 					f.Error = err.Error()
 				} else if !snap.Exists {
 					f.Error = "Missing"
-				} else if err = validateStoredProfileAsset(a); err != nil {
-					f.Error = err.Error()
 				}
 				p.Files = append(p.Files, f)
 			}
@@ -120,6 +141,14 @@ func handleProfile(m Manifest, caller int, req ProfileRequest) ApplyResult {
 		return ApplyResult{Message: "Invalid profile ID"}
 	}
 	if req.Action == "create" {
+		if _, err := root.Lstat(req.ID); err == nil {
+			return ApplyResult{Message: "Cannot create profile; it may exist or be partially created"}
+		} else if !os.IsNotExist(err) {
+			return ApplyResult{Message: "Cannot verify profile directory"}
+		}
+		if req.attempted != nil {
+			*req.attempted = true
+		}
 		if err := createProfile(root, req.ID, 0, gid); err != nil {
 			return ApplyResult{Message: "Cannot create profile; it may exist or be partially created"}
 		}
@@ -129,7 +158,7 @@ func handleProfile(m Manifest, caller int, req ProfileRequest) ApplyResult {
 		return ApplyResult{Message: "Unknown profile field"}
 	}
 	asset := profileAsset(g.ProfileRoot, req.ID, req.Field)
-	snap, err := editAsset(g.ProfileRoot, asset, AssetRequest{Save: req.Action == "save", Version: req.Version, Data: req.Data})
+	snap, err := editAsset(g.ProfileRoot, asset, AssetRequest{Save: req.Action == "save", Version: req.Version, Data: req.Data, attempted: req.attempted})
 	if err != nil {
 		return ApplyResult{Message: err.Error()}
 	}
@@ -162,19 +191,4 @@ func profileAsset(root, id, key string) Asset {
 		format = "png"
 	}
 	return Asset{Key: key, Path: path, Format: format}
-}
-func validateStoredProfileAsset(asset Asset) error {
-	r, err := os.OpenRoot(filepath.Dir(asset.Path))
-	if err != nil {
-		return err
-	}
-	defer r.Close()
-	snap, err := readAsset(r, filepath.Base(asset.Path), asset.Limit())
-	if err != nil {
-		return err
-	}
-	if snap.Info == nil {
-		return errors.New("Missing")
-	}
-	return validateAsset(asset, snap.Data)
 }

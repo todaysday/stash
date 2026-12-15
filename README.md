@@ -8,6 +8,8 @@ The `--env-manifest` and `--env-state` flags enable an authenticated, loopback-o
 
 Manifest groups declare absolute env paths, optional dotenv examples, affected Compose services and explicit secret fields. Stash authentication scopes use `env/<installation>/<group>`. The optional Linux Apply helper runs through an exact sudoers command for `/usr/local/bin/stash-env env-helper`. It resolves its root-owned Compose policy from `/etc/stash-env/apply/<caller-uid>.json`.
 
+Save `.env` and editable-file changes first, then use the single **Apply pending changes** action to apply every pending group. Stash recreates affected services using the current saved files. Rollback restores retained `.env` settings only; saved file edits remain and are used during service recreation.
+
 ## Why Stash?
 
 - **Zero infrastructure** - Single binary, no cluster, no consensus protocols. Download and run.

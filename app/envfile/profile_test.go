@@ -88,3 +88,25 @@ func TestNewProfileDirectoriesAndAssetOperations(t *testing.T) {
 		t.Fatal("symlink accepted")
 	}
 }
+
+func TestProfileListingValidatesStoredSnapshot(t *testing.T) {
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	asset := Asset{Path: filepath.Join(dir, "config.json"), Format: "json"}
+	for _, tc := range []struct {
+		content string
+		valid   bool
+	}{{`{}`, true}, {`{`, false}} {
+		if err := os.WriteFile(asset.Path, []byte(tc.content), 0600); err != nil {
+			t.Fatal(err)
+		}
+		snap, err := editAssetIn(root, asset, AssetRequest{validateCurrent: true}, os.Getuid(), os.Getgid())
+		if (err == nil) != tc.valid || !snap.Exists {
+			t.Fatalf("content %q: snapshot %+v, error %v", tc.content, snap, err)
+		}
+	}
+}

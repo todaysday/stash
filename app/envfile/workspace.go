@@ -22,16 +22,17 @@ const maxFile = 1 << 20
 var identifier = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,62}$`)
 
 type Group struct {
-	ID          string              `json:"id"`
-	Label       string              `json:"label"`
-	File        string              `json:"file"`
-	Example     string              `json:"example,omitempty"`
-	Services    []string            `json:"services"`
-	Secrets     []string            `json:"secrets,omitempty"`
-	Choices     map[string][]string `json:"choices,omitempty"`
-	ProfileRoot string              `json:"profile_root,omitempty"`
-	FileRoot    string              `json:"file_root,omitempty"`
-	FilePrefix  string              `json:"file_prefix,omitempty"`
+	ID                   string              `json:"id"`
+	Label                string              `json:"label"`
+	File                 string              `json:"file"`
+	Example              string              `json:"example,omitempty"`
+	Services             []string            `json:"services"`
+	Secrets              []string            `json:"secrets,omitempty"`
+	Choices              map[string][]string `json:"choices,omitempty"`
+	ProfileRoot          string              `json:"profile_root,omitempty"`
+	FileRoot             string              `json:"file_root,omitempty"`
+	FilePrefix           string              `json:"file_prefix,omitempty"`
+	RecreateOnFileChange bool                `json:"recreate_on_file_change,omitempty"`
 }
 
 func (g Group) Secret(key string) bool {
@@ -249,6 +250,19 @@ func NewWorkspace(manifest Manifest, state string) (*Workspace, error) {
 	info, err := os.Lstat(state)
 	if err != nil || !info.IsDir() || info.Mode().Perm() != 0700 {
 		return nil, errors.New("state directory must have mode 0700")
+	}
+	lockPath := filepath.Join(state, "operations.lock")
+	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err == nil {
+		if err := f.Close(); err != nil {
+			return nil, err
+		}
+	} else if !errors.Is(err, os.ErrExist) {
+		return nil, err
+	}
+	lockInfo, err := os.Lstat(lockPath)
+	if err != nil || !lockInfo.Mode().IsRegular() || lockInfo.Mode().Perm() != 0600 {
+		return nil, errors.New("invalid workspace operations lock")
 	}
 	return &Workspace{Manifest: manifest, state: state}, nil
 }

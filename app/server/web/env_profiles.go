@@ -1,7 +1,6 @@
 package web
 
 import (
-	"io"
 	"net/http"
 	"strings"
 
@@ -74,36 +73,8 @@ func (h *Handler) profileSave(w http.ResponseWriter, r *http.Request) {
 	if upload {
 		limit = envfile.ImageLimit
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 3*limit+4096)
-	if upload {
-		if err := r.ParseMultipartForm(limit + 4096); err != nil {
-			http.Error(w, "Invalid upload", 400)
-			return
-		}
-		defer r.MultipartForm.RemoveAll()
-	}
-	if !h.envAuthorizedPost(w, r) {
-		return
-	}
-	data := []byte(strings.ReplaceAll(r.PostForm.Get("content"), "\r\n", "\n"))
-	if upload {
-		file, _, err := r.FormFile("file")
-		if err != nil {
-			http.Error(w, "Choose a file", 400)
-			return
-		}
-		defer file.Close()
-		data, err = io.ReadAll(io.LimitReader(file, limit+1))
-		if err != nil {
-			http.Error(w, "Cannot read file", 400)
-			return
-		}
-	} else if !r.PostForm.Has("content") {
-		http.Error(w, "Missing content", 400)
-		return
-	}
-	if int64(len(data)) > limit {
-		http.Error(w, "File too large", 400)
+	data, ok := h.parseAssetPost(w, r, upload, limit, true)
+	if !ok {
 		return
 	}
 	res := h.Env.Profiles(r.Context(), envfile.ProfileRequest{Group: group, ID: id, Field: field, Action: "save", Version: r.PostForm.Get("version"), Data: data})
