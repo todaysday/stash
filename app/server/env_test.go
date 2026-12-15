@@ -94,6 +94,6 @@ func TestEnvEditorAccessAndSave(t *testing.T) {
 	require.Equal(t, http.StatusSeeOther, request(http.MethodPost, "/web/env/save", form, session).Code)
 	require.Equal(t, http.StatusConflict, request(http.MethodPost, "/web/env/save", form, session).Code)
 	page = request(http.MethodGet, "/", nil, session)
-	require.Contains(t, page.Body.String(), "Pending services: text")
+	require.Contains(t, page.Body.String(), "Services to recreate: text")
 	require.NotContains(t, page.Body.String(), "synthetic-secret-after")
 }

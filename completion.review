@@ -27,3 +27,7 @@ Code Simplifier reviewed changed implementation. Restore supports nested extra f
 ## Encrypted backup xhigh review fixes — 2026-12-15
 
 Create receipts verify required profile files; restore receipts verify the complete restored file set. A missing receipt is reported only for an owned reservation with an absent profile; ambiguous existing profiles require manual recovery. Code Simplifier reviewed the changed Go implementation before commit; no further behavior-preserving simplification identified. Local Go `./app ./app/envfile` passed. Voyar isolated Docker Go tests passed with `-count=1`; the real privileged helper passed a synthetic root-owned manifest restore with nested extra and empty files. Installed service and live host acceptance remain open in `openspec/TODO.md`.
+
+## Server assertion and PostgreSQL regression — 2026-12-15
+
+Updated the stale server test assertion to match the UI label while retaining the affected service check. Code Simplifier reviewed the change; no further simplification needed. On Voyar, focused `go test -mod=vendor -count=1 ./app/server -run '^TestEnvEditorAccessAndSave$'` and full `go test -mod=vendor -count=1 -json ./...` passed: 1,705 test and subtest passes, including 328 in `app/store`, and one skipped fixture-generation test. Testcontainers PostgreSQL used a temporary private Docker network configured only in the isolated test copy because the default bridge was unavailable; temporary resources were removed. Live installed service acceptance remains open in `openspec/TODO.md`.
