@@ -1,0 +1,234 @@
+package web
+
+import (
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"slices"
+	"strings"
+
+	"github.com/go-pkgz/routegroup"
+
+	"github.com/umputun/stash/app/envfile"
+	"github.com/umputun/stash/app/server/internal/cookie"
+)
+
+func (h *Handler) initEnvTemplate() error {
+	if _, err := rand.Read(h.envCSRF[:]); err != nil {
+		return err
+	}
+	content, err := templatesFS.ReadFile("templates/env.html")
+	if err != nil {
+		return err
+	}
+	_, err = h.tmpl.Parse(string(content))
+	return err
+}
+
+func (h *Handler) RegisterEnv(r *routegroup.Bundle) {
+	r.HandleFunc("GET /{$}", h.envIndex)
+	r.HandleFunc("POST /web/env/save", h.envSave)
+	r.HandleFunc("POST /web/env/apply", h.envApply)
+}
+
+func (h *Handler) envScope(group string) string {
+	return "env/" + h.Env.ID + "/" + group
+}
+
+func (h *Handler) envToken(r *http.Request) string {
+	for _, name := range cookie.SessionCookieNames {
+		if session, err := r.Cookie(name); err == nil {
+			if _, valid := h.Auth.GetSessionUser(r.Context(), session.Value); !valid {
+				continue
+			}
+			mac := hmac.New(sha256.New, h.envCSRF[:])
+			_, _ = mac.Write([]byte(session.Value))
+			return hex.EncodeToString(mac.Sum(nil))
+		}
+	}
+	return ""
+}
+
+func (h *Handler) envAuthorizedPost(w http.ResponseWriter, r *http.Request) bool {
+	if err := r.ParseForm(); err == nil {
+		expected := h.envToken(r)
+		if expected != "" && hmac.Equal([]byte(expected), []byte(r.PostForm.Get("csrf"))) {
+			return true
+		}
+	}
+	http.Error(w, "Invalid form or expired session. Reload the editor.", http.StatusForbidden)
+	return false
+}
+
+type envRow struct {
+	Key, Value, Description string
+	Exists, Secret          bool
+	Choices                 []string
+}
+
+type envGroup struct {
+	envfile.Group
+	Rows    []envRow
+	Version string
+	Error   string
+	Write   bool
+	Pending bool
+}
+
+type envPage struct {
+	BaseURL, Title, User, CSRF, Query, Versions, Error string
+	History                                            []envfile.Status
+	Groups                                             []envGroup
+	Affected                                           []string
+	Apply, Rollback                                    bool
+}
+
+func (h *Handler) envIndex(w http.ResponseWriter, r *http.Request) {
+	h.renderEnv(w, r, http.StatusOK, "")
+}
+
+func (h *Handler) renderEnv(w http.ResponseWriter, r *http.Request, code int, message string) {
+	user := h.getCurrentUser(r)
+	page := envPage{BaseURL: h.BaseURL, Title: h.Env.Label, User: user, CSRF: h.envToken(r),
+		Query: r.URL.Query().Get("q"), Error: message}
+	pending, err := h.Env.Pending()
+	if err != nil && page.Error == "" {
+		page.Error = err.Error()
+	}
+	versions, _ := json.Marshal(pending)
+	page.Versions = string(versions)
+	apply := err == nil && len(pending) > 0
+	rollback := err == nil && (len(pending) > 0 || h.Env.HasRollback())
+	for _, g := range h.Env.Groups {
+		scope := h.envScope(g.ID)
+		write := h.Auth.CheckUserPermission(user, scope, true)
+		_, dirty := pending[g.ID]
+		if dirty && !write {
+			apply, rollback = false, false
+		}
+		if len(pending) == 0 && !write {
+			rollback = false
+		}
+		if !h.Auth.CheckUserPermission(user, scope, false) {
+			continue
+		}
+		display := envGroup{Group: g, Write: write, Pending: dirty}
+		snap, err := envfile.ReadFile(g.File)
+		if err != nil {
+			display.Error = err.Error()
+		} else {
+			display.Version = envfile.Digest(snap.Data)
+			display.Rows = makeEnvRows(g, snap.Doc.Values, page.Query)
+		}
+		page.Groups = append(page.Groups, display)
+		if dirty {
+			page.Affected = append(page.Affected, g.Services...)
+		}
+	}
+	slices.Sort(page.Affected)
+	page.Affected = slices.Compact(page.Affected)
+	page.Apply, page.Rollback = apply, rollback
+	allReadable := len(page.Groups) == len(h.Env.Groups)
+	for _, status := range h.Env.History() {
+		if status.Group != "" && h.Auth.CheckUserPermission(user, h.envScope(status.Group), false) ||
+			status.Group == "" && allReadable {
+			page.History = append(page.History, status)
+		}
+	}
+
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(code)
+	_ = h.tmpl.ExecuteTemplate(w, "env.html", page)
+}
+
+func makeEnvRows(g envfile.Group, values map[string]string, filter string) []envRow {
+	examples := envfile.ExampleFields(g.Example)
+	keys := make([]string, 0, len(examples)+len(values))
+	for key := range examples {
+		keys = append(keys, key)
+	}
+	for key := range values {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+	keys = slices.Compact(keys)
+	rows := make([]envRow, 0, len(keys))
+	for _, key := range keys {
+		if !strings.Contains(strings.ToLower(key+" "+examples[key]), strings.ToLower(filter)) {
+			continue
+		}
+		value, exists := values[key]
+		secret := g.Secret(key)
+		if secret {
+			value = ""
+		}
+		rows = append(rows, envRow{Key: key, Value: value, Description: examples[key], Secret: secret, Exists: exists, Choices: g.Choices[key]})
+	}
+	return rows
+}
+
+func (h *Handler) envSave(w http.ResponseWriter, r *http.Request) {
+	if !h.envAuthorizedPost(w, r) {
+		return
+	}
+	user := h.getCurrentUser(r)
+	group, ok := h.Env.Group(r.PostForm.Get("group"))
+	if !ok || !h.Auth.CheckUserPermission(user, h.envScope(group.ID), true) {
+		http.Error(w, "Forbidden", http.StatusForbidden)
+		return
+	}
+	action := r.PostForm.Get("action")
+	if action != "save" && action != "save-apply" && action != "delete" {
+		http.Error(w, "Unknown action", http.StatusBadRequest)
+		return
+	}
+	if err := h.Env.Save(group.ID, r.PostForm.Get("version"), r.PostForm.Get("key"),
+		r.PostForm.Get("value"), action == "delete"); err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, envfile.ErrVersion) {
+			status = http.StatusConflict
+		}
+		h.renderEnv(w, r, status, err.Error())
+		return
+	}
+	target := h.url("/")
+	if action == "save-apply" {
+		target += "#apply"
+	}
+	http.Redirect(w, r, target, http.StatusSeeOther)
+}
+
+func (h *Handler) envApply(w http.ResponseWriter, r *http.Request) {
+	if !h.envAuthorizedPost(w, r) {
+		return
+	}
+	user := h.getCurrentUser(r)
+	rollback := r.PostForm.Get("action") == "rollback"
+	var versions map[string]string
+	if err := json.Unmarshal([]byte(r.PostForm.Get("versions")), &versions); err != nil {
+		http.Error(w, "Reload to confirm the current versions.", http.StatusBadRequest)
+		return
+	}
+	for _, g := range h.Env.Groups {
+		if _, pending := versions[g.ID]; (pending || rollback && len(versions) == 0) &&
+			!h.Auth.CheckUserPermission(user, h.envScope(g.ID), true) {
+			http.Error(w, "Forbidden", http.StatusForbidden)
+			return
+		}
+	}
+	result, err := h.Env.Apply(r.Context(), rollback, versions)
+	if err != nil {
+		h.renderEnv(w, r, http.StatusConflict, err.Error())
+		return
+	}
+	if !result.OK {
+		h.renderEnv(w, r, http.StatusBadGateway, result.Message)
+		return
+	}
+	h.renderEnv(w, r, http.StatusOK, result.Message)
+}

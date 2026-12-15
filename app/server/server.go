@@ -18,6 +18,7 @@ import (
 	"github.com/go-pkgz/routegroup"
 
 	"github.com/umputun/stash/app/enum"
+	"github.com/umputun/stash/app/envfile"
 	"github.com/umputun/stash/app/git"
 	"github.com/umputun/stash/app/server/api"
 	"github.com/umputun/stash/app/server/audit"
@@ -97,6 +98,7 @@ type Config struct {
 
 // Deps holds server dependencies.
 type Deps struct {
+	Env        *envfile.Workspace
 	Store      KVStore
 	Validator  Validator
 	Git        GitService    // optional, nil to disable git versioning
@@ -107,6 +109,9 @@ type Deps struct {
 
 // New creates a new Server instance.
 func New(deps Deps, cfg Config) (*Server, error) {
+	if deps.Env != nil && (deps.Auth == nil || !deps.Auth.Enabled()) {
+		return nil, fmt.Errorf("ENV mode requires authentication")
+	}
 	staticContent, err := web.StaticFS()
 	if err != nil {
 		return nil, fmt.Errorf("failed to load static files: %w", err)
@@ -125,7 +130,7 @@ func New(deps Deps, cfg Config) (*Server, error) {
 	}
 
 	// create web handler with optional audit logger and events
-	webDeps := web.Deps{Store: deps.Store, Auth: deps.Auth, Validator: deps.Validator, Git: deps.Git}
+	webDeps := web.Deps{Env: deps.Env, Store: deps.Store, Auth: deps.Auth, Validator: deps.Validator, Git: deps.Git}
 	if cfg.AuditEnabled && deps.AuditStore != nil {
 		webDeps.Audit = deps.AuditStore
 	}
@@ -141,6 +146,9 @@ func New(deps Deps, cfg Config) (*Server, error) {
 		return nil, fmt.Errorf("failed to create web handler: %w", err)
 	}
 	s.webHandler = webHandler
+	if deps.Env != nil {
+		return s, nil
+	}
 
 	// create api handler
 	// note: only set Events if SSE is not nil to avoid nil interface issue
@@ -260,6 +268,10 @@ func (s *Server) routes() http.Handler {
 	// web UI routes (session auth)
 	router.Group().Route(func(webRouter *routegroup.Bundle) {
 		webRouter.Use(sessionAuth)
+		if s.Env != nil {
+			s.webHandler.RegisterEnv(webRouter)
+			return
+		}
 		s.webHandler.Register(webRouter)
 
 		// audit web UI routes (admin only, handled inside handler)
@@ -268,6 +280,10 @@ func (s *Server) routes() http.Handler {
 			webRouter.HandleFunc("GET /web/audit", s.webAuditHandler.HandleAuditTable)
 		}
 	})
+
+	if s.Env != nil {
+		return router
+	}
 
 	// kv API routes (audit wraps auth to capture denied requests)
 	router.Mount("/kv").Route(func(kv *routegroup.Bundle) {

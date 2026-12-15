@@ -2,6 +2,12 @@
 
 Lightweight key-value configuration service for centralized config management. Store application settings, feature flags, and shared configuration with a simple HTTP API and web UI. A minimal alternative to Consul KV or etcd for microservices and containerized applications that need a straightforward way to manage configuration without complex infrastructure.
 
+## Environment file mode
+
+The `--env-manifest` and `--env-state` flags enable an authenticated, loopback-only editor on Unix. Start with `--env-init` once to record an operator-verified configuration baseline. In this mode the web UI reads dotenv files directly. SQLite stores sessions, and protected local files hold backups and rollback snapshots.
+
+Manifest groups declare absolute env paths, optional dotenv examples, affected Compose services and explicit secret fields. Stash authentication scopes use `env/<installation>/<group>`. The optional Linux Apply helper runs through an exact sudoers command for `/usr/local/bin/stash-env env-helper`. It resolves its root-owned Compose policy from `/etc/stash-env/apply/<caller-uid>.json`.
+
 ## Why Stash?
 
 - **Zero infrastructure** - Single binary, no cluster, no consensus protocols. Download and run.

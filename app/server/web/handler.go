@@ -22,6 +22,7 @@ import (
 	"github.com/go-pkgz/routegroup"
 
 	"github.com/umputun/stash/app/enum"
+	"github.com/umputun/stash/app/envfile"
 	"github.com/umputun/stash/app/git"
 	"github.com/umputun/stash/app/server/internal/cookie"
 	"github.com/umputun/stash/app/store"
@@ -108,6 +109,7 @@ type Config struct {
 
 // Deps holds dependencies for the web handler.
 type Deps struct {
+	Env       *envfile.Workspace
 	Store     KVStore
 	Auth      AuthProvider
 	Validator Validator
@@ -120,6 +122,7 @@ type Deps struct {
 type Handler struct {
 	Deps
 	Config
+	envCSRF     [32]byte
 	highlighter *Highlighter
 	tmpl        *template.Template
 }
@@ -131,12 +134,18 @@ func New(deps Deps, cfg Config) (*Handler, error) {
 		return nil, fmt.Errorf("failed to parse templates: %w", err)
 	}
 
-	return &Handler{
+	h := &Handler{
 		Deps:        deps,
 		Config:      cfg,
 		highlighter: NewHighlighter(),
 		tmpl:        tmpl,
-	}, nil
+	}
+	if deps.Env != nil {
+		if err := h.initEnvTemplate(); err != nil {
+			return nil, err
+		}
+	}
+	return h, nil
 }
 
 // Register registers web UI routes on the given router.

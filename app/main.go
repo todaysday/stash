@@ -15,6 +15,7 @@ import (
 	"github.com/jessevdk/go-flags"
 
 	"github.com/umputun/stash/app/enum"
+	"github.com/umputun/stash/app/envfile"
 	"github.com/umputun/stash/app/git"
 	"github.com/umputun/stash/app/server"
 	"github.com/umputun/stash/app/server/auth"
@@ -25,6 +26,10 @@ import (
 )
 
 var opts struct {
+	EnvManifest string `long:"env-manifest" description:"enable authenticated ENV mode using this manifest"`
+	EnvState    string `long:"env-state" description:"private directory for ENV backups and metadata"`
+	EnvInit     bool   `long:"env-init" description:"record a verified starting ENV baseline and exit"`
+
 	DB string `short:"d" long:"db" env:"STASH_DB" default:"stash.db" description:"database URL (sqlite file or postgres://...)"`
 
 	Git struct {
@@ -90,6 +95,11 @@ var opts struct {
 var revision = "unknown"
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "env-helper" {
+		envfile.RunPrivileged(os.Stdin, os.Stdout)
+		return
+	}
+
 	if os.Getenv("GO_FLAGS_COMPLETION") == "" {
 		fmt.Printf("stash %s\n", revision)
 	}
@@ -138,6 +148,10 @@ func main() {
 }
 
 func runServer(ctx context.Context) error {
+	if opts.EnvManifest != "" {
+		return runEnvServer(ctx)
+	}
+
 	baseURL, err := validateBaseURL(opts.Server.BaseURL)
 	if err != nil {
 		return fmt.Errorf("invalid base URL: %w", err)
