@@ -1,5 +1,7 @@
 # Follow-up
 
+- [ ] After deploying the Fal key placement, verify with authorized accounts that FAL_KEY appears beside PIN_FAL_MODEL, remains masked, saves to pin_generator, and respects mixed group permissions and Apply.
+
 - [x] Deploy the content-profile navigation section on Datalix in binary `5d283b9`; service is active and the private login gate is verified below.
 - [ ] With an authorized account, confirm the section appears once above service groups and the management link only appears for users who can write `text_generator` settings.
 

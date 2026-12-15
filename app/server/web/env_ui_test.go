@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -167,12 +168,39 @@ func TestProfileAIProviderFieldsAndPinGeneratorScope(t *testing.T) {
 	pinRows := makeEnvRows(pinGroup, pinValues, "", true)
 	require.Len(t, pinRows, 2)
 	require.Equal(t, []string{"FAL_KEY", "PIN_IMAGE_SIZE"}, []string{pinRows[0].Key, pinRows[1].Key})
+	require.True(t, pinRows[0].Secret)
+	require.Empty(t, pinRows[0].Value)
 	require.True(t, pinRows[1].EffectiveDefault)
 	require.Equal(t, "1024x1824", pinRows[1].DefaultValue)
 	require.False(t, pinRows[1].Exists)
 	legacyValues := maps.Clone(pinValues)
 	legacyValues["PIN_IMAGE_SIZE"] = "legacy-size"
 	require.Len(t, makeEnvRows(pinGroup, legacyValues, "", false), 5, "non-profile workspaces retain existing settings")
+}
+
+func TestMoveFalKeyKeepsSourcePermissionsAndSearch(t *testing.T) {
+	for _, query := range []string{"", "FAL_KEY"} {
+		ai := envGroup{Group: envfile.Group{ID: "ai"}, Rows: makeEnvRows(envfile.Group{ID: "ai"}, nil, query, true), Write: true}
+		pin := envGroup{Group: envfile.Group{ID: "pin_generator"}, Rows: makeEnvRows(envfile.Group{ID: "pin_generator"}, map[string]string{"FAL_KEY": "never-show"}, query, true), Version: "pin-version"}
+		groups := []envGroup{ai, pin}
+		moveFalKey(groups)
+		idx := slices.IndexFunc(groups[0].Rows, func(row envRow) bool { return row.Key == "FAL_KEY" })
+		require.NotEqual(t, -1, idx)
+		row := groups[0].Rows[idx]
+		require.Equal(t, "pin_generator", row.SourceGroup)
+		require.Equal(t, "pin-version", row.SourceVersion)
+		require.False(t, row.SourceWrite)
+		require.True(t, row.Secret)
+		require.Empty(t, row.Value)
+		require.NotContains(t, groups[1].Rows, row)
+		if query == "" {
+			require.Equal(t, "PIN_FAL_MODEL", groups[0].Rows[idx+1].Key)
+		}
+	}
+	pin := envGroup{Group: envfile.Group{ID: "pin_generator"}, Rows: makeEnvRows(envfile.Group{ID: "pin_generator"}, nil, "FAL_KEY", true)}
+	groups := []envGroup{{Group: envfile.Group{ID: "ai"}, Error: "unavailable"}, pin}
+	moveFalKey(groups)
+	require.Len(t, groups[1].Rows, 1)
 }
 
 func TestProfileSettingsTemplateShowsEffectiveSizeAndSharedProviderGroups(t *testing.T) {

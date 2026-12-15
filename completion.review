@@ -1,5 +1,9 @@
 # Completion review
 
+## Fal key placement — 2026-12-16
+
+Moved the profile-enabled FAL_KEY row beside PIN_FAL_MODEL while keeping pin_generator storage, version and write permissions. Masked the key even when absent from the secret manifest and rejected writes through Shared AI. Code Simplifier reviewed the changed implementation; no further clarity improvement identified. Focused Go tests passed; live authenticated acceptance remains in openspec/TODO.md.
+
 - Reviewed the content-profile editor, helper path and ownership checks, and manifest integration. Simplified profile field listing while preserving behavior.
 - Added filesystem coverage for profile directory creation, file saves, stale versions, and symlink rejection.
 - Local privileged-helper and live UI acceptance remain pending; see openspec/TODO.md.

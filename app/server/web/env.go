@@ -91,7 +91,9 @@ func (h *Handler) envAuthorizedPost(w http.ResponseWriter, r *http.Request) bool
 
 type envRow struct {
 	Key, Label, Value, DefaultValue, Description, FileLabel, Section string
+	SourceGroup, SourceVersion                                       string
 	Exists, Secret, File, PathOnly, EffectiveDefault                 bool
+	SourceWrite                                                      bool
 	Choices                                                          []string
 }
 
@@ -166,6 +168,9 @@ func (h *Handler) renderEnv(w http.ResponseWriter, r *http.Request, code int, me
 			page.Affected = append(page.Affected, g.Services...)
 		}
 	}
+	if profileSettings {
+		moveFalKey(page.Groups)
+	}
 	slices.Sort(page.PendingGroups)
 	slices.Sort(page.Affected)
 	page.Affected = slices.Compact(page.Affected)
@@ -186,6 +191,44 @@ func (h *Handler) renderEnv(w http.ResponseWriter, r *http.Request, code int, me
 	_ = h.tmpl.ExecuteTemplate(w, "env.html", page)
 }
 
+// moveFalKey changes presentation only; the row keeps its original group and version.
+func moveFalKey(groups []envGroup) {
+	ai, pin := -1, -1
+	for i := range groups {
+		switch groups[i].ID {
+		case "ai":
+			ai = i
+		case "pin_generator":
+			pin = i
+		}
+	}
+	if ai < 0 || pin < 0 || groups[ai].Error != "" || groups[pin].Error != "" {
+		return
+	}
+	for i, row := range groups[pin].Rows {
+		if row.Key != "FAL_KEY" {
+			continue
+		}
+		row.SourceGroup, row.SourceVersion, row.SourceWrite = groups[pin].ID, groups[pin].Version, groups[pin].Write
+		groups[pin].Rows = slices.Delete(groups[pin].Rows, i, i+1)
+		pos := -1
+		for j, candidate := range groups[ai].Rows {
+			if candidate.Key == "PIN_FAL_MODEL" {
+				pos = j
+				break
+			}
+		}
+		if pos < 0 {
+			pos = len(groups[ai].Rows)
+			row.Section = "OpenRouter (Fal)"
+		} else if groups[ai].Rows[pos].Section != "" {
+			row.Section, groups[ai].Rows[pos].Section = groups[ai].Rows[pos].Section, ""
+		}
+		groups[ai].Rows = slices.Insert(groups[ai].Rows, pos, row)
+		return
+	}
+}
+
 var profileSettingKeys = map[string][]string{
 	"text_generator": {},
 	"pin_generator":  {"FAL_KEY", "PIN_IMAGE_SIZE"},
@@ -203,6 +246,9 @@ func isProfileSettingsGroup(id string) bool {
 func visibleEnvKey(group, key string, profileSettings bool) bool {
 	if !profileSettings {
 		return true
+	}
+	if group == "ai" && key == "FAL_KEY" {
+		return false
 	}
 	if (group == "text_generator" && key == "TEXT_GEN_MODEL") || (group == "uniqualizer" && key == "UNIQ_MODEL") {
 		return false
@@ -294,7 +340,7 @@ func makeEnvRows(g envfile.Group, values map[string]string, filter string, profi
 		}
 		value, exists := values[key]
 		asset, file := g.FileAsset(key, value)
-		secret := g.Secret(key)
+		secret := g.Secret(key) || profileSettings && g.ID == "pin_generator" && key == "FAL_KEY"
 		label, fileLabel := key, ""
 		defaultValue := ""
 		if profileSettings && (!exists || value == "") {
