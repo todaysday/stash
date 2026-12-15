@@ -187,9 +187,9 @@ func (h *Handler) renderEnv(w http.ResponseWriter, r *http.Request, code int, me
 }
 
 var profileSettingKeys = map[string][]string{
-	"text_generator": {"TEXT_GEN_MODEL"},
+	"text_generator": {},
 	"pin_generator":  {"FAL_KEY", "PIN_IMAGE_SIZE"},
-	"uniqualizer":    {"UNIQ_MODEL", "UNIQ_MIN_SOURCE_ROW"},
+	"uniqualizer":    {"UNIQ_MIN_SOURCE_ROW"},
 	"publisher":      {"PUBLISHER_MAX_PARALLEL", "PUBLISHER_PINS_PER_ACCOUNT_PER_RUN", "AUDIENCE_TZ_OFFSET_HOURS"},
 	"warmer":         {"WARMER_MAX_PARALLEL", "WARMER_SESSION_DURATION_MIN", "WARMER_SESSIONS_PER_DAY", "WARMER_WARMUP_DAYS", "WARMER_MAX_FOLLOWS_TOTAL"},
 	"analytics":      {"ANALYTICS_STATS_SHEET_ID", "ANALYTICS_STATS_SHEET_NAME"},
@@ -203,6 +203,9 @@ func isProfileSettingsGroup(id string) bool {
 func visibleEnvKey(group, key string, profileSettings bool) bool {
 	if !profileSettings {
 		return true
+	}
+	if (group == "text_generator" && key == "TEXT_GEN_MODEL") || (group == "uniqualizer" && key == "UNIQ_MODEL") {
+		return false
 	}
 	if group == "telegram" && key == "PINPROFIT_TELEGRAM_TOPICS" {
 		return false
@@ -223,9 +226,11 @@ func googleProfileGroup(g envfile.Group, profileSettings bool) bool {
 
 func aiFieldSection(key string) string {
 	switch key {
+	case "TEXT_OPENROUTER_MODEL":
+		return "OpenRouter"
 	case "OPENROUTER_API_KEY", "PIN_FAL_MODEL", "CONSULTANT_OPENROUTER_MODEL":
 		return "OpenRouter (Fal)"
-	case "OPENAI_API_KEY", "PIN_OPENAI_MODEL", "CONSULTANT_OPENAI_MODEL":
+	case "OPENAI_API_KEY", "PIN_OPENAI_MODEL", "CONSULTANT_OPENAI_MODEL", "TEXT_OPENAI_MODEL":
 		return "OpenAI"
 	default:
 		return "Shared AI settings"
@@ -248,6 +253,10 @@ func profileDefault(group, key string) string {
 			return "openrouter/free"
 		case "CONSULTANT_OPENAI_MODEL":
 			return "gpt-6.1-terra"
+		case "TEXT_OPENROUTER_MODEL":
+			return "openai/gpt-4o-mini"
+		case "TEXT_OPENAI_MODEL":
+			return "gpt-4o-mini"
 		}
 	}
 	return ""
@@ -266,7 +275,7 @@ func makeEnvRows(g envfile.Group, values map[string]string, filter string, profi
 		keys = append(keys, profileSettingKeys[g.ID]...)
 		if g.ID == "ai" {
 			keys = append(keys, "LLM_PROVIDER", "OPENROUTER_API_KEY", "PIN_FAL_MODEL", "CONSULTANT_OPENROUTER_MODEL",
-				"OPENAI_API_KEY", "PIN_OPENAI_MODEL", "CONSULTANT_OPENAI_MODEL")
+				"TEXT_OPENROUTER_MODEL", "OPENAI_API_KEY", "PIN_OPENAI_MODEL", "CONSULTANT_OPENAI_MODEL", "TEXT_OPENAI_MODEL")
 		}
 	}
 	slices.Sort(keys)
@@ -276,7 +285,11 @@ func makeEnvRows(g envfile.Group, values map[string]string, filter string, profi
 		if !visibleEnvKey(g.ID, key, profileSettings) || googleProfileGroup(g, profileSettings) && key == "GOOGLE_SERVICE_ACCOUNT_PATH" {
 			continue
 		}
-		if !strings.Contains(strings.ToLower(key+" "+examples[key]), strings.ToLower(filter)) {
+		searchText := key + " " + examples[key]
+		if profileSettings && g.ID == "ai" && (key == "TEXT_OPENROUTER_MODEL" || key == "TEXT_OPENAI_MODEL") {
+			searchText += " Text Generator Uniqualizer"
+		}
+		if !strings.Contains(strings.ToLower(searchText), strings.ToLower(filter)) {
 			continue
 		}
 		value, exists := values[key]
@@ -319,6 +332,10 @@ func makeEnvRows(g envfile.Group, values map[string]string, filter string, profi
 				description = strings.TrimSpace(description + " Fal endpoint for Pinterest pin image generation.")
 			}
 		}
+		if profileSettings && g.ID == "ai" && (key == "TEXT_OPENROUTER_MODEL" || key == "TEXT_OPENAI_MODEL") {
+			label = "Shared text model for Text Generator and Uniqualizer"
+			description = "Model shared by Text Generator and Uniqualizer."
+		}
 		if pathOnly {
 			description = ""
 		}
@@ -330,7 +347,7 @@ func makeEnvRows(g envfile.Group, values map[string]string, filter string, profi
 			Secret: secret, Exists: exists, File: file, PathOnly: pathOnly, EffectiveDefault: effectiveDefault, Choices: g.Choices[key]})
 	}
 	if profileSettings && g.ID == "ai" {
-		sectionOrder := map[string]int{"Shared AI settings": 0, "OpenRouter (Fal)": 1, "OpenAI": 2}
+		sectionOrder := map[string]int{"Shared AI settings": 0, "OpenRouter (Fal)": 1, "OpenRouter": 2, "OpenAI": 3}
 		slices.SortStableFunc(rows, func(a, b envRow) int {
 			if sectionOrder[a.Section] != sectionOrder[b.Section] {
 				return sectionOrder[a.Section] - sectionOrder[b.Section]

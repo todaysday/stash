@@ -47,6 +47,10 @@ func TestProfileKeyFilterDoesNotAffectOtherWorkspaces(t *testing.T) {
 		require.True(t, visibleEnvKey(group, "LEGACY_PATH", false), group)
 	}
 	require.True(t, visibleEnvKey("telegram", "PINPROFIT_TELEGRAM_TOPICS", false))
+	require.False(t, visibleEnvKey("text_generator", "TEXT_GEN_MODEL", true))
+	require.False(t, visibleEnvKey("uniqualizer", "UNIQ_MODEL", true))
+	require.True(t, visibleEnvKey("text_generator", "TEXT_GEN_MODEL", false))
+	require.True(t, visibleEnvKey("uniqualizer", "UNIQ_MODEL", false))
 	require.True(t, visibleEnvKey("other", "LEGACY_PATH", true))
 }
 
@@ -101,9 +105,10 @@ func TestProfileAIProviderFieldsAndPinGeneratorScope(t *testing.T) {
 		"LLM_PROVIDER": "openrouter", "OPENROUTER_API_KEY": "openrouter-secret", "PIN_FAL_MODEL": "fal-model",
 		"CONSULTANT_OPENROUTER_MODEL": "consultant-fal", "OPENAI_API_KEY": "openai-secret",
 		"PIN_OPENAI_MODEL": "openai-model", "CONSULTANT_OPENAI_MODEL": "consultant-openai",
+		"TEXT_OPENROUTER_MODEL": "openrouter-text", "TEXT_OPENAI_MODEL": "openai-text",
 	}
 	aiRows := makeEnvRows(aiGroup, aiValues, "", true)
-	require.Len(t, aiRows, 7)
+	require.Len(t, aiRows, 9)
 	aiByKey := make(map[string]envRow, len(aiRows))
 	for _, row := range aiRows {
 		aiByKey[row.Key] = row
@@ -119,9 +124,14 @@ func TestProfileAIProviderFieldsAndPinGeneratorScope(t *testing.T) {
 	}
 	require.Equal(t, 1, sections["Shared AI settings"])
 	require.Equal(t, 1, sections["OpenRouter (Fal)"])
+	require.Equal(t, 1, sections["OpenRouter"])
 	require.Equal(t, 1, sections["OpenAI"])
 	require.Empty(t, aiByKey["OPENROUTER_API_KEY"].Value)
 	require.Empty(t, aiByKey["OPENAI_API_KEY"].Value)
+	require.Equal(t, "Shared text model for Text Generator and Uniqualizer", aiByKey["TEXT_OPENROUTER_MODEL"].Label)
+	require.Equal(t, "OpenRouter", aiByKey["TEXT_OPENROUTER_MODEL"].Section)
+	require.Equal(t, aiByKey["TEXT_OPENROUTER_MODEL"].Label, aiByKey["TEXT_OPENAI_MODEL"].Label)
+	require.Contains(t, aiByKey["TEXT_OPENAI_MODEL"].Description, "Text Generator and Uniqualizer")
 	defaults := makeEnvRows(aiGroup, nil, "", true)
 	defaultsByKey := make(map[string]envRow, len(defaults))
 	for _, row := range defaults {
@@ -131,6 +141,18 @@ func TestProfileAIProviderFieldsAndPinGeneratorScope(t *testing.T) {
 	require.Equal(t, "gpt-image-2", defaultsByKey["PIN_OPENAI_MODEL"].DefaultValue)
 	require.Equal(t, "openrouter/free", defaultsByKey["CONSULTANT_OPENROUTER_MODEL"].DefaultValue)
 	require.Equal(t, "gpt-6.1-terra", defaultsByKey["CONSULTANT_OPENAI_MODEL"].DefaultValue)
+	require.Equal(t, "openai/gpt-4o-mini", defaultsByKey["TEXT_OPENROUTER_MODEL"].DefaultValue)
+	require.Equal(t, "gpt-4o-mini", defaultsByKey["TEXT_OPENAI_MODEL"].DefaultValue)
+	require.Empty(t, makeEnvRows(envfile.Group{ID: "text_generator"}, map[string]string{"TEXT_GEN_MODEL": "legacy"}, "", true))
+	uniqRows := makeEnvRows(envfile.Group{ID: "uniqualizer"}, map[string]string{"UNIQ_MODEL": "legacy", "UNIQ_MIN_SOURCE_ROW": "4"}, "", true)
+	require.Len(t, uniqRows, 1)
+	require.Equal(t, "UNIQ_MIN_SOURCE_ROW", uniqRows[0].Key)
+	require.Contains(t, makeEnvRows(envfile.Group{ID: "text_generator"}, map[string]string{"TEXT_GEN_MODEL": "legacy"}, "", false), envRow{Key: "TEXT_GEN_MODEL", Label: "TEXT_GEN_MODEL", Value: "legacy", Exists: true})
+	require.Contains(t, makeEnvRows(envfile.Group{ID: "uniqualizer"}, map[string]string{"UNIQ_MODEL": "legacy"}, "", false), envRow{Key: "UNIQ_MODEL", Label: "UNIQ_MODEL", Value: "legacy", Exists: true})
+	for _, query := range []string{"Text Generator", "Uniqualizer"} {
+		filteredRows := makeEnvRows(aiGroup, aiValues, query, true)
+		require.Len(t, filteredRows, 2, query)
+	}
 	filtered := makeEnvRows(aiGroup, aiValues, "openai", true)
 	for _, row := range filtered {
 		require.Contains(t, strings.ToLower(row.Section+" "+row.Key+" "+row.Description), "openai")
@@ -167,11 +189,34 @@ func TestProfileSettingsTemplateShowsEffectiveSizeAndSharedProviderGroups(t *tes
 	html := body.String()
 	require.Contains(t, html, "OpenRouter (Fal)")
 	require.Contains(t, html, "PIN_OPENAI_MODEL")
+	require.Contains(t, html, "TEXT_OPENROUTER_MODEL")
+	require.Contains(t, html, "TEXT_OPENAI_MODEL")
+	require.Contains(t, html, "Shared text model for Text Generator and Uniqualizer")
 	require.Equal(t, 1, strings.Count(html, "<h3>OpenRouter (Fal)</h3>"))
+	require.Equal(t, 1, strings.Count(html, "<h3>OpenRouter</h3>"))
 	require.Equal(t, 1, strings.Count(html, "<h3>OpenAI</h3>"))
 	require.Contains(t, html, "Effective default (not saved): <code>1024x1824</code>")
 	require.Contains(t, html, "При выборе OpenRouter пины генерирует Fal")
 	require.NotContains(t, html, "settings generation are taken from the selected profile")
+	page.Groups = append(page.Groups, envGroup{Group: envfile.Group{ID: "text_generator", Label: "Text Generator", Services: []string{"text"}}, ProfileSettings: true})
+	body.Reset()
+	require.NoError(t, tmpl.ExecuteTemplate(&body, "env.html", page))
+	require.NotContains(t, body.String(), "<h2>Text Generator</h2>")
+	page.Groups[len(page.Groups)-1].Pending = true
+	body.Reset()
+	require.NoError(t, tmpl.ExecuteTemplate(&body, "env.html", page))
+	require.Contains(t, body.String(), "<h2>Text Generator</h2>")
+	page.Groups[len(page.Groups)-1].Pending = false
+	page.Groups[len(page.Groups)-1].Error = "unavailable"
+	body.Reset()
+	require.NoError(t, tmpl.ExecuteTemplate(&body, "env.html", page))
+	require.Contains(t, body.String(), "<h2>Text Generator</h2>")
+	require.Contains(t, body.String(), "unavailable")
+	page.Groups = append(page.Groups, envGroup{Group: envfile.Group{ID: "empty", Label: "Empty"}, Write: true})
+	body.Reset()
+	require.NoError(t, tmpl.ExecuteTemplate(&body, "env.html", page))
+	require.Contains(t, body.String(), "<h2>Empty</h2>")
+	require.Contains(t, body.String(), "Add variable")
 }
 
 func TestGoogleCredentialPathMutationBlockedAndOtherSettingsSave(t *testing.T) {

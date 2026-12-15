@@ -108,8 +108,8 @@ func TestProfileSettingsPageAndSave(t *testing.T) {
 	contents := map[string]string{
 		"text_generator": "TEXT_GEN_MODEL=old\nTEXT_GEN_SHEET_ID=legacy\n",
 		"pin_generator":  "FAL_KEY=fal-secret\nPIN_IMAGE_SIZE=\nPIN_OPENAI_MODEL=legacy\nPIN_OPENAI_SIZE=legacy\nPIN_PROMPT_PATH=legacy\n",
-		"ai":             "LLM_PROVIDER=openrouter\nPIN_FAL_MODEL=fal\nCONSULTANT_OPENROUTER_MODEL=free\nPIN_OPENAI_MODEL=openai\nCONSULTANT_OPENAI_MODEL=gpt-6.1-terra\n",
-		"uniqualizer":    "UNIQ_MODEL=uniq\nUNIQ_NICHE_PROFILE=legacy\n",
+		"ai":             "LLM_PROVIDER=openrouter\nPIN_FAL_MODEL=fal\nCONSULTANT_OPENROUTER_MODEL=free\nTEXT_OPENROUTER_MODEL=openrouter-text\nPIN_OPENAI_MODEL=openai\nCONSULTANT_OPENAI_MODEL=gpt-6.1-terra\nTEXT_OPENAI_MODEL=openai-text\n",
+		"uniqualizer":    "UNIQ_MODEL=uniq\nUNIQ_MIN_SOURCE_ROW=3\nUNIQ_NICHE_PROFILE=legacy\n",
 		"publisher":      "PUBLISHER_MAX_PARALLEL=1\nPUBLISHER_CONFIG_PATH=legacy\n",
 		"warmer":         "WARMER_MAX_PARALLEL=1\nWARMER_CONFIG_PATH=legacy\n",
 		"analytics":      "ANALYTICS_STATS_SHEET_ID=stats\nANALYTICS_TOKEN_PATH=legacy\n",
@@ -160,7 +160,7 @@ func TestProfileSettingsPageAndSave(t *testing.T) {
 	html := page.Body.String()
 	require.Equal(t, 1, strings.Count(html, "Управление контентными профилями"))
 	profilesSection := strings.Index(html, `<section id="content-profiles">`)
-	firstGroup := strings.Index(html, `<h2>text_generator</h2>`)
+	firstGroup := strings.Index(html, `<h2>pin_generator</h2>`)
 	require.NotEqual(t, -1, profilesSection)
 	require.NotEqual(t, -1, firstGroup)
 	require.Less(t, profilesSection, firstGroup)
@@ -172,10 +172,10 @@ func TestProfileSettingsPageAndSave(t *testing.T) {
 	viewerPage := request(http.MethodGet, "/", nil, viewerLogin.Result().Cookies()[0]).Body.String()
 	require.Equal(t, 1, strings.Count(viewerPage, `<section id="content-profiles">`))
 	require.NotContains(t, viewerPage, "Управление контентными профилями")
-	for _, want := range []string{"TEXT_GEN_MODEL", "FAL_KEY", "PIN_IMAGE_SIZE", "PIN_FAL_MODEL", "PIN_OPENAI_MODEL", "CONSULTANT_OPENROUTER_MODEL", "CONSULTANT_OPENAI_MODEL", "UNIQ_MODEL", "OTHER_SETTING", "PUBLISHER_MAX_PARALLEL", "PUBLISHER_PINS_PER_ACCOUNT_PER_RUN", "AUDIENCE_TZ_OFFSET_HOURS", "WARMER_MAX_PARALLEL", "WARMER_SESSION_DURATION_MIN", "WARMER_SESSIONS_PER_DAY", "WARMER_WARMUP_DAYS", "WARMER_MAX_FOLLOWS_TOTAL", "ANALYTICS_STATS_SHEET_ID", "ANALYTICS_STATS_SHEET_NAME", "Управление контентными профилями", "/web/env/profiles/text_generator", "Лист1"} {
+	for _, want := range []string{"TEXT_OPENROUTER_MODEL", "TEXT_OPENAI_MODEL", "Shared text model for Text Generator and Uniqualizer", "UNIQ_MIN_SOURCE_ROW", "FAL_KEY", "PIN_IMAGE_SIZE", "PIN_FAL_MODEL", "PIN_OPENAI_MODEL", "CONSULTANT_OPENROUTER_MODEL", "CONSULTANT_OPENAI_MODEL", "OTHER_SETTING", "PUBLISHER_MAX_PARALLEL", "PUBLISHER_PINS_PER_ACCOUNT_PER_RUN", "AUDIENCE_TZ_OFFSET_HOURS", "WARMER_MAX_PARALLEL", "WARMER_SESSION_DURATION_MIN", "WARMER_SESSIONS_PER_DAY", "WARMER_WARMUP_DAYS", "WARMER_MAX_FOLLOWS_TOTAL", "ANALYTICS_STATS_SHEET_ID", "ANALYTICS_STATS_SHEET_NAME", "Управление контентными профилями", "/web/env/profiles/text_generator", "Лист1"} {
 		require.Contains(t, html, want)
 	}
-	for _, hidden := range []string{"TEXT_GEN_SHEET_ID", "PIN_OPENAI_SIZE", "PIN_PROMPT_PATH", "UNIQ_NICHE_PROFILE", "PINPROFIT_TELEGRAM_TOPICS", "PUBLISHER_CONFIG_PATH", "WARMER_CONFIG_PATH", "ANALYTICS_TOKEN_PATH"} {
+	for _, hidden := range []string{"TEXT_GEN_MODEL", "TEXT_GEN_SHEET_ID", "UNIQ_MODEL", "PIN_OPENAI_SIZE", "PIN_PROMPT_PATH", "UNIQ_NICHE_PROFILE", "PINPROFIT_TELEGRAM_TOPICS", "PUBLISHER_CONFIG_PATH", "WARMER_CONFIG_PATH", "ANALYTICS_TOKEN_PATH"} {
 		require.NotContains(t, html, hidden)
 	}
 	require.Equal(t, 2, strings.Count(html, "Add variable"))
@@ -184,11 +184,18 @@ func TestProfileSettingsPageAndSave(t *testing.T) {
 	csrf := regexp.MustCompile(`name="csrf" value="([^"]+)"`).FindStringSubmatch(html)
 	require.Len(t, csrf, 2)
 	form := url.Values{"csrf": {csrf[1]}, "group": {"text_generator"}, "version": {envfile.Digest([]byte(contents["text_generator"]))}, "key": {"TEXT_GEN_MODEL"}, "value": {"new"}, "action": {"save"}}
-	require.Equal(t, http.StatusSeeOther, request(http.MethodPost, "/web/env/save", form, session).Code)
-	saved, err := os.ReadFile(groups[0].File)
-	require.NoError(t, err)
-	require.Contains(t, string(saved), "TEXT_GEN_SHEET_ID=legacy")
-	require.Contains(t, string(saved), `TEXT_GEN_MODEL="new"`)
+	require.Equal(t, http.StatusBadRequest, request(http.MethodPost, "/web/env/save", form, session).Code)
+	for _, key := range []string{"TEXT_GEN_MODEL", "UNIQ_MODEL"} {
+		filtered := request(http.MethodGet, "/?q="+key, nil, session)
+		require.NotContains(t, filtered.Body.String(), `name="key" value="`+key+`"`)
+		group := "text_generator"
+		if key == "UNIQ_MODEL" {
+			group = "uniqualizer"
+		}
+		form.Set("group", group)
+		form.Set("key", key)
+		require.Equal(t, http.StatusBadRequest, request(http.MethodPost, "/web/env/save", form, session).Code)
+	}
 	for _, tc := range []struct{ group, key string }{
 		{"text_generator", "TEXT_GEN_SHEET_ID"}, {"pin_generator", "PIN_OPENAI_SIZE"},
 		{"pin_generator", "PIN_PROMPT_PATH"},
@@ -203,13 +210,15 @@ func TestProfileSettingsPageAndSave(t *testing.T) {
 		require.NotContains(t, filtered.Body.String(), `name="key" value="`+tc.key+`"`)
 	}
 	for _, tc := range []struct{ group, key string }{
-		{"ai", "PIN_OPENAI_MODEL"}, {"pin_generator", "PIN_IMAGE_SIZE"}, {"uniqualizer", "UNIQ_MODEL"},
+		{"ai", "PIN_OPENAI_MODEL"}, {"ai", "TEXT_OPENROUTER_MODEL"}, {"ai", "TEXT_OPENAI_MODEL"}, {"pin_generator", "PIN_IMAGE_SIZE"}, {"uniqualizer", "UNIQ_MIN_SOURCE_ROW"},
 		{"publisher", "PUBLISHER_MAX_PARALLEL"}, {"warmer", "WARMER_MAX_PARALLEL"},
 		{"analytics", "ANALYTICS_STATS_SHEET_ID"},
 	} {
 		form.Set("group", tc.group)
 		form.Set("key", tc.key)
-		form.Set("version", envfile.Digest([]byte(contents[tc.group])))
+		current, err := envfile.ReadFile(filepath.Join(dir, tc.group+".env"))
+		require.NoError(t, err)
+		form.Set("version", envfile.Digest(current.Data))
 		require.Equal(t, http.StatusSeeOther, request(http.MethodPost, "/web/env/save", form, session).Code)
 		filtered := request(http.MethodGet, "/?q="+tc.key, nil, session)
 		require.Contains(t, filtered.Body.String(), `name="key" value="`+tc.key+`"`)
