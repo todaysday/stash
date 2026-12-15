@@ -2,6 +2,7 @@ package envfile
 
 import (
 	"bytes"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
@@ -51,6 +52,10 @@ func ProfileOperation(manifestPath, group string, request []byte) ([]byte, error
 		return marshalProfileOperation(response), nil
 	}
 	response.OperationID, response.ID = req.OperationID, req.ID
+	if trustedPath(manifestPath) != nil {
+		response.Message = "cannot read ENV manifest"
+		return marshalProfileOperation(response), nil
+	}
 	manifest, err := LoadManifest(manifestPath)
 	if err != nil {
 		response.Message = "cannot read ENV manifest"
@@ -59,6 +64,11 @@ func ProfileOperation(manifestPath, group string, request []byte) ([]byte, error
 	g, ok := manifest.Group(group)
 	if !ok || g.ProfileRoot == "" || trustedPath(g.ProfileRoot) != nil || !profileID.MatchString(req.ID) || len(req.ID) > 255 || !operationIDPattern.MatchString(req.OperationID) {
 		response.Message = "invalid group or profile operation identity"
+		return marshalProfileOperation(response), nil
+	}
+	lockInfo, err := os.Lstat(manifest.Lock)
+	if trustedPath(filepath.Dir(manifest.Lock)) != nil || err != nil || !lockInfo.Mode().IsRegular() || !ownedBy(lockInfo, 0) || lockInfo.Mode().Perm()&0007 != 0 {
+		response.Message = "invalid installation lock"
 		return marshalProfileOperation(response), nil
 	}
 	return profileOperationTransaction(manifest.Lock, g.ProfileRoot, req, 0)
@@ -95,8 +105,12 @@ func profileOperationTransaction(lockPath, profileRoot string, req profileOperat
 		response.Message = "cannot prepare operation state"
 		return marshalProfileOperation(response), nil
 	}
-	if info, err := os.Lstat(state); err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm() != 0700 {
+	if info, err := os.Lstat(state); err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm() != 0700 || !ownedBy(info, fileUID) {
 		response.Message = "invalid operation state directory"
+		return marshalProfileOperation(response), nil
+	}
+	if err := syncProfileDir(root, "."); err != nil {
+		response.Message = "cannot sync operation state directory"
 		return marshalProfileOperation(response), nil
 	}
 	stateRoot, err := os.OpenRoot(state)
@@ -105,7 +119,7 @@ func profileOperationTransaction(lockPath, profileRoot string, req profileOperat
 		return marshalProfileOperation(response), nil
 	}
 	defer stateRoot.Close()
-	reservationName := req.ID + ".json"
+	reservationName := profileReservationName(req.ID)
 	var reservation profileReservation
 	readReservation := func() error {
 		f, err := stateRoot.Open(reservationName)
@@ -120,7 +134,11 @@ func profileOperationTransaction(lockPath, profileRoot string, req profileOperat
 		if err != nil {
 			return err
 		}
-		temp := "." + req.ID + "." + req.OperationID + ".tmp"
+		var nonce [16]byte
+		if _, err := rand.Read(nonce[:]); err != nil {
+			return err
+		}
+		temp := "." + hex.EncodeToString(nonce[:]) + ".tmp"
 		f, err := stateRoot.OpenFile(temp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 		if err != nil {
 			return err
@@ -196,8 +214,14 @@ func profileOperationTransaction(lockPath, profileRoot string, req profileOperat
 			}
 			return respond(false, "published profile reservation cannot be released", digest)
 		}
+		if _, err := root.Lstat(req.ID); err == nil || !errors.Is(err, os.ErrNotExist) {
+			return respond(false, "profile exists or cannot be inspected; manual recovery required", "")
+		}
 		if err := stateRoot.Remove(reservationName); err != nil {
 			return respond(false, "cannot release reservation", "")
+		}
+		if err := syncProfileDir(stateRoot, "."); err != nil {
+			return respond(false, "reservation release durability uncertain", "")
 		}
 		return respond(true, "profile ID reservation released", "")
 	case "receipt":
@@ -304,6 +328,12 @@ func profileOperationTransaction(lockPath, profileRoot string, req profileOperat
 			_ = stageRoot.Close()
 			return respond(false, "cannot write profile marker", "")
 		}
+		for _, dir := range []string{"pin_generator/refs", "pin_generator", "text_generator", "uniqualizer", "."} {
+			if err := syncProfileDir(stageRoot, dir); err != nil {
+				_ = stageRoot.Close()
+				return respond(false, "cannot sync profile structure", "")
+			}
+		}
 		if err := stageRoot.Close(); err != nil {
 			return respond(false, "cannot close staging directory", "")
 		}
@@ -311,10 +341,13 @@ func profileOperationTransaction(lockPath, profileRoot string, req profileOperat
 		if err := readReservation(); err != nil || reservation.OperationID != req.OperationID || reservation.ID != req.ID || reservation.State != "reserved" {
 			return respond(false, "profile reservation changed", "")
 		}
-		if err := root.Rename(stage, req.ID); err != nil {
+		if err := renameProfileNoReplace(root, stage, req.ID); err != nil {
 			return respond(false, "cannot publish profile", "")
 		}
 		cleanup = false
+		if err := syncProfileDir(root, "."); err != nil {
+			return respond(false, "profile published; receipt recovery required", digest)
+		}
 		reservation.State, reservation.Digest = "published", digest
 		if err := writeReservation(reservation); err != nil {
 			return respond(false, "profile published; receipt recovery required", digest)
@@ -326,6 +359,20 @@ func profileOperationTransaction(lockPath, profileRoot string, req profileOperat
 	default:
 		return respond(false, "unknown profile operation", "")
 	}
+}
+
+func profileReservationName(id string) string {
+	sum := sha256.Sum256([]byte(id))
+	return hex.EncodeToString(sum[:]) + ".json"
+}
+
+func syncProfileDir(root *os.Root, name string) error {
+	dir, err := root.Open(name)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.Sync()
 }
 
 func marshalProfileOperation(v profileOperationResponse) []byte { b, _ := json.Marshal(v); return b }

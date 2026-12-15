@@ -142,11 +142,6 @@ func handleProfile(m Manifest, caller int, req ProfileRequest) ApplyResult {
 		return ApplyResult{Message: "Invalid profile ID"}
 	}
 	if req.Action == "create" {
-		unlock, err := Lock(m.Lock)
-		if err != nil {
-			return ApplyResult{Message: "Installation is busy"}
-		}
-		defer unlock()
 		if req.attempted != nil {
 			*req.attempted = true
 		}
@@ -168,7 +163,7 @@ func handleProfile(m Manifest, caller int, req ProfileRequest) ApplyResult {
 
 // createProfileIfUnreserved is called while holding Manifest.Lock, shared with ProfileOperation.
 func createProfileIfUnreserved(root *os.Root, id string, uid, gid int) error {
-	if _, err := root.Lstat(filepath.Join(".stash-profile-operations", id+".json")); err == nil {
+	if _, err := root.Lstat(filepath.Join(".stash-profile-operations", profileReservationName(id))); err == nil {
 		return errors.New("profile ID is reserved")
 	} else if !os.IsNotExist(err) {
 		return errors.New("cannot verify profile reservation")

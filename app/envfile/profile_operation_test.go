@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -230,5 +231,54 @@ func TestProfileOperationReservationRacesManualCreate(t *testing.T) {
 		if reserveOK == manualOK {
 			t.Fatalf("race must have exactly one winner (reserve=%v manual=%v)", reserveOK, manualOK)
 		}
+	}
+}
+
+func TestProfilePublicationNeverReplacesExistingDirectory(t *testing.T) {
+	rootPath := t.TempDir()
+	root, err := os.OpenRoot(rootPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if err := root.Mkdir("stage", 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := root.Mkdir("existing", 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := renameProfileNoReplace(root, "stage", "existing"); err == nil {
+		t.Fatal("replaced existing empty directory")
+	}
+	if _, err := root.Stat("stage"); err != nil {
+		t.Fatalf("stage missing: %v", err)
+	}
+	if _, err := root.Stat("existing"); err != nil {
+		t.Fatalf("existing directory missing: %v", err)
+	}
+}
+
+func TestLongProfileIDAndUnsafeRelease(t *testing.T) {
+	root := t.TempDir()
+	lock := filepath.Join(t.TempDir(), "manifest.lock")
+	if err := os.WriteFile(lock, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	id := strings.Repeat("a", 255)
+	req := profileOperationRequest{Action: "reserve", ID: id, OperationID: strings.Repeat("b", 128)}
+	if got := invokeOperation(t, lock, root, req); !got.OK {
+		t.Fatalf("reserve: %+v", got)
+	}
+	if err := os.Mkdir(filepath.Join(root, id), 0700); err != nil {
+		t.Fatal(err)
+	}
+	req.Action = "release"
+	if got := invokeOperation(t, lock, root, req); got.OK {
+		t.Fatalf("released reservation with existing profile: %+v", got)
+	}
+	req.Action = "reserve"
+	req.OperationID = "other"
+	if got := invokeOperation(t, lock, root, req); got.OK {
+		t.Fatalf("reserved ID held by another operation: %+v", got)
 	}
 }
