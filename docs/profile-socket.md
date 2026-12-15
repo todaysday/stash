@@ -51,3 +51,9 @@ result = json.loads(response)
 Do not put profile paths, manifest names, group names, shell commands, or
 privilege options in client requests. The JSON operation contract is defined by
 the Stash profile operation; the socket transport does not broaden it.
+
+## Profile restore
+
+Deploy this Stash version before the PinProfit version that restores extra profile files. Restore accepts the complete required profile bundle plus nested files, at most 256 files and 30 MiB total. Each PNG is limited to 8 MiB and other files to 1 MiB. Paths are limited to 1024 UTF-8 bytes, eight components and 255 bytes per component; `.stash*`, browser/session components and temporary suffixes are excluded. Existing publication conflicts are not overwritten. Stash creates a new operation marker; old markers are not restore payload. PinProfit marks an inventory incomplete when files exceed these limits and offers isolated emergency export.
+
+The installed socket, root-owned manifest and privileged helper still require a live smoke test on a prepared host.

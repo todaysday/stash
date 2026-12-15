@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/png"
 	"os"
@@ -280,5 +281,96 @@ func TestLongProfileIDAndUnsafeRelease(t *testing.T) {
 	req.OperationID = "other"
 	if got := invokeOperation(t, lock, root, req); got.OK {
 		t.Fatalf("reserved ID held by another operation: %+v", got)
+	}
+}
+
+func TestRestoreCompleteFileSetAndConflict(t *testing.T) {
+	root := t.TempDir()
+	lock := filepath.Join(t.TempDir(), "lock")
+	_ = os.WriteFile(lock, nil, 0600)
+	files := operationTestFiles(t)
+	files["nested/more/data.bin"] = base64.StdEncoding.EncodeToString([]byte("extra"))
+	_, _, digest, err := checkedOperationFiles(files, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := profileOperationRequest{Action: "restore_reserve", ID: "restored", OperationID: "restore-1"}
+	if got := invokeOperation(t, lock, root, req); !got.OK {
+		t.Fatal(got)
+	}
+	if got := invokeOperation(t, lock, root, req); !got.OK {
+		t.Fatal(got)
+	}
+	req.Action = "restore"
+	req.Files = files
+	req.Digest = digest
+	if got := invokeOperation(t, lock, root, req); !got.OK {
+		t.Fatal(got)
+	}
+	if got := invokeOperation(t, lock, root, req); !got.OK {
+		t.Fatal(got)
+	}
+	if b, err := os.ReadFile(filepath.Join(root, "restored/nested/more/data.bin")); err != nil || string(b) != "extra" {
+		t.Fatalf("extra: %q %v", b, err)
+	}
+	req.Action = "receipt"
+	if got := invokeOperation(t, lock, root, req); !got.OK {
+		t.Fatal(got)
+	}
+	if err := os.WriteFile(filepath.Join(root, "restored/nested/more/data.bin"), []byte("changed"), 0640); err != nil {
+		t.Fatal(err)
+	}
+	if got := invokeOperation(t, lock, root, req); got.OK {
+		t.Fatal("tampered extra accepted")
+	}
+	if err := os.RemoveAll(filepath.Join(root, "restored")); err != nil {
+		t.Fatal(err)
+	}
+	req = profileOperationRequest{Action: "restore_reserve", ID: "restored", OperationID: "restore-2"}
+	if got := invokeOperation(t, lock, root, req); !got.OK {
+		t.Fatalf("prior published reservation: %+v", got)
+	}
+	req.Action = "restore"
+	req.Files = files
+	req.Digest = digest
+	if got := invokeOperation(t, lock, root, req); !got.OK {
+		t.Fatal(got)
+	}
+	if err := os.WriteFile(filepath.Join(root, "restored/foreign"), []byte("x"), 0640); err != nil {
+		t.Fatal(err)
+	}
+	req.Action = "receipt"
+	if got := invokeOperation(t, lock, root, req); got.OK {
+		t.Fatal("unbound extra accepted")
+	}
+}
+
+func TestRestoreRejectsUnsafeFilesAndCreationRemainsStrict(t *testing.T) {
+	for _, name := range []string{"../escape", "nested/../x", "/abs", "nested/session/x", "nested/.stash-operation.json", "a/file.tmp", "x\\y", "a/b/c/d/e/f/g/h/i"} {
+		files := operationTestFiles(t)
+		files[name] = base64.StdEncoding.EncodeToString([]byte("x"))
+		if _, _, _, err := checkedOperationFiles(files, true); err == nil {
+			t.Fatalf("accepted %q", name)
+		}
+	}
+	files := operationTestFiles(t)
+	files["nested/extra"] = base64.StdEncoding.EncodeToString([]byte("x"))
+	if _, _, _, err := operationFiles(files); err == nil {
+		t.Fatal("creation accepted extra")
+	}
+	for i := 0; i < 257; i++ {
+		files[fmt.Sprintf("f%d", i)] = ""
+	}
+	if _, _, _, err := checkedOperationFiles(files, true); err == nil {
+		t.Fatal("accepted too many files")
+	}
+}
+
+func TestRestoreRequestBoundFitsTransport(t *testing.T) {
+	// Worst-case JSON escaping for UTF-8 paths is bounded at six bytes per input byte.
+	const maxFiles, maxPath, maxData = 256, 1024, 30 << 20
+	const maxWire = ((maxData+2)/3)*4 + maxFiles*(maxPath*6+32) + 4096
+	if maxWire >= 42<<20 {
+		t.Fatalf("request bound %d exceeds helper limit", maxWire)
 	}
 }

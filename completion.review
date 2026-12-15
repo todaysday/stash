@@ -19,3 +19,7 @@ Added an `Accept=yes` Unix socket restricted to `pinprofit-controller`, fixed St
 ## Profile operation review fixes — 2026-12-15
 
 Hardened manifest and lock validation, reservation ownership and naming, release safety, publication durability, and atomic no-replace publication. Added coverage for long IDs, unsafe release, and existing-directory preservation. Code Simplifier review found no further behavior-preserving simplification. Linux Go package tests and two Python-to-Stash bridge tests passed on Voyar after correcting the fixture. Installed socket and host permissions remain unverified; see `openspec/TODO.md`.
+
+## Bounded profile restore — 2026-12-15
+
+Code Simplifier reviewed changed implementation. Restore supports nested extra files within shared path, count and size limits, rejects conflicting existing publication and creates a fresh marker. `go test ./app ./app/envfile` passed; PinProfit instance tests passed (38) with age and virtualenv paths. Unix socket bridge exercised the real Go transaction via test overlay, including nested bytes, lost reply, extras-only conflict, deleted publication, recapture and second restore. Installed privileged helper and root-owned manifest remain unverified; follow-up is in `openspec/TODO.md`.

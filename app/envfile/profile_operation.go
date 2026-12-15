@@ -12,10 +12,12 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 type profileOperationRequest struct {
@@ -182,6 +184,32 @@ func profileOperationTransaction(lockPath, profileRoot string, req profileOperat
 			return respond(false, "cannot inspect reservation", "")
 		}
 		return respond(true, "profile ID available", "")
+	case "restore_reserve":
+		if err := readReservation(); err == nil {
+			if reservation.OperationID == req.OperationID && reservation.ID == req.ID {
+				if reservation.State == "reserved" {
+					return respond(true, "profile ID reserved", reservation.Digest)
+				}
+				if reservation.State == "published" && verifyPublished(root, req.ID, req.OperationID, reservation.Digest) == nil {
+					return respond(true, "profile ID reserved", reservation.Digest)
+				}
+				return respond(false, "published profile does not match receipt", reservation.Digest)
+			}
+			if reservation.State != "published" {
+				return respond(false, "profile ID is reserved by another operation", reservation.Digest)
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return respond(false, "cannot inspect reservation", "")
+		}
+		if _, err := root.Lstat(req.ID); err == nil {
+			return respond(false, "profile ID already exists", "")
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return respond(false, "cannot inspect profile ID", "")
+		}
+		if err := writeReservation(profileReservation{OperationID: req.OperationID, ID: req.ID, State: "reserved"}); err != nil {
+			return respond(false, "cannot reserve profile ID", "")
+		}
+		return respond(true, "profile ID reserved", "")
 	case "reserve":
 		if err := readReservation(); err == nil {
 			if reservation.OperationID == req.OperationID {
@@ -245,11 +273,11 @@ func profileOperationTransaction(lockPath, profileRoot string, req profileOperat
 			return respond(false, "published profile does not match receipt", reservation.Digest)
 		}
 		return respond(true, "profile receipt verified", reservation.Digest)
-	case "create":
+	case "create", "restore":
 		if err := readReservation(); err != nil || reservation.OperationID != req.OperationID || reservation.ID != req.ID {
 			return respond(false, "operation does not own profile reservation", "")
 		}
-		files, data, digest, err := operationFiles(req.Files)
+		files, data, digest, err := checkedOperationFiles(req.Files, req.Action == "restore")
 		if err != nil {
 			return respond(false, err.Error(), "")
 		}
@@ -303,8 +331,23 @@ func profileOperationTransaction(lockPath, profileRoot string, req profileOperat
 		if err != nil {
 			return respond(false, "cannot open staging directory", "")
 		}
-		for _, dir := range []string{"text_generator", "pin_generator", "pin_generator/refs", "uniqualizer"} {
-			if err := stageRoot.MkdirAll(dir, 0750); err != nil {
+		dirs := map[string]bool{".": true}
+		for _, name := range files {
+			dir := path.Dir(name)
+			for dir != "." {
+				dirs[dir] = true
+				dir = path.Dir(dir)
+			}
+		}
+		orderedDirs := make([]string, 0, len(dirs))
+		for dir := range dirs {
+			if dir != "." {
+				orderedDirs = append(orderedDirs, dir)
+			}
+		}
+		sort.Slice(orderedDirs, func(i, j int) bool { return len(orderedDirs[i]) < len(orderedDirs[j]) })
+		for _, dir := range orderedDirs {
+			if err := stageRoot.Mkdir(dir, 0750); err != nil {
 				_ = stageRoot.Close()
 				return respond(false, "cannot create profile structure", "")
 			}
@@ -328,7 +371,9 @@ func profileOperationTransaction(lockPath, profileRoot string, req profileOperat
 			_ = stageRoot.Close()
 			return respond(false, "cannot write profile marker", "")
 		}
-		for _, dir := range []string{"pin_generator/refs", "pin_generator", "text_generator", "uniqualizer", "."} {
+		sort.Slice(orderedDirs, func(i, j int) bool { return len(orderedDirs[i]) > len(orderedDirs[j]) })
+		orderedDirs = append(orderedDirs, ".")
+		for _, dir := range orderedDirs {
 			if err := syncProfileDir(stageRoot, dir); err != nil {
 				_ = stageRoot.Close()
 				return respond(false, "cannot sync profile structure", "")
@@ -378,7 +423,11 @@ func syncProfileDir(root *os.Root, name string) error {
 func marshalProfileOperation(v profileOperationResponse) []byte { b, _ := json.Marshal(v); return b }
 
 func operationFiles(encoded map[string]string) ([]string, map[string][]byte, string, error) {
-	if len(encoded) != len(profileFiles) {
+	return checkedOperationFiles(encoded, false)
+}
+
+func checkedOperationFiles(encoded map[string]string, restore bool) ([]string, map[string][]byte, string, error) {
+	if len(encoded) > 256 || (!restore && len(encoded) != len(profileFiles)) {
 		return nil, nil, "", errors.New("profile must contain complete file set")
 	}
 	paths := map[string]bool{}
@@ -387,20 +436,25 @@ func operationFiles(encoded map[string]string) ([]string, map[string][]byte, str
 	}
 	files := make([]string, 0, len(encoded))
 	data := make(map[string][]byte, len(encoded))
+	var total int64
 	for name, value := range encoded {
 		clean := filepath.ToSlash(filepath.Clean(filepath.FromSlash(name)))
-		if clean != name || !paths[name] {
+		if clean != name || (!restore && !paths[name]) || !safeRestorePath(name) {
 			return nil, nil, "", fmt.Errorf("invalid profile file path: %s", name)
 		}
 		b, err := base64.StdEncoding.Strict().DecodeString(value)
 		if err != nil || int64(len(b)) > profileFileLimit(name) {
 			return nil, nil, "", fmt.Errorf("invalid profile file data: %s", name)
 		}
-		if strings.HasSuffix(name, ".json") && !json.Valid(b) {
+		if paths[name] && strings.HasSuffix(name, ".json") && !json.Valid(b) {
 			return nil, nil, "", fmt.Errorf("invalid JSON profile file: %s", name)
 		}
-		if strings.HasSuffix(name, ".png") && (len(b) < 8 || !bytes.Equal(b[:8], []byte("\x89PNG\r\n\x1a\n"))) {
+		if paths[name] && strings.HasSuffix(name, ".png") && (len(b) < 8 || !bytes.Equal(b[:8], []byte("\x89PNG\r\n\x1a\n"))) {
 			return nil, nil, "", fmt.Errorf("invalid PNG profile file: %s", name)
+		}
+		total += int64(len(b))
+		if restore && total > 30<<20 {
+			return nil, nil, "", errors.New("profile file set exceeds limit")
 		}
 		data[name] = b
 		files = append(files, name)
@@ -501,11 +555,19 @@ func verifyPublished(root *os.Root, id, operationID, want string) error {
 }
 
 func publishedDigest(root *os.Root, id, operationID string) (string, error) {
+	info, err := root.Lstat(id)
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return "", errors.New("unsafe published profile directory")
+	}
 	profile, err := root.OpenRoot(id)
 	if err != nil {
 		return "", err
 	}
 	defer profile.Close()
+	markerInfo, err := profile.Lstat(".stash-operation.json")
+	if err != nil || !markerInfo.Mode().IsRegular() || markerInfo.Mode().Perm()&0077 != 0 || markerInfo.Size() > 4096 {
+		return "", errors.New("unsafe profile marker")
+	}
 	markerFile, err := profile.Open(".stash-operation.json")
 	if err != nil {
 		return "", err
@@ -519,28 +581,94 @@ func publishedDigest(root *os.Root, id, operationID string) (string, error) {
 	if err := DecodeJSON(io.LimitReader(markerFile, 4097), &marker); err != nil || marker.ID != id || marker.OperationID != operationID {
 		return "", errors.New("receipt marker mismatch")
 	}
-	encoded := make(map[string]string, len(profileFiles))
-	for _, name := range profileFiles {
-		f, err := profile.Open(name)
+	encoded := make(map[string]string)
+	var visit func(string, int) error
+	visit = func(dir string, depth int) error {
+		if depth > 8 {
+			return errors.New("profile nesting exceeds limit")
+		}
+		directory, err := profile.Open(dir)
 		if err != nil {
-			return "", err
+			return err
 		}
-		info, err := f.Stat()
-		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0027 != 0 || info.Size() > profileFileLimit(name) {
+		entries, err := directory.ReadDir(-1)
+		_ = directory.Close()
+		if err != nil {
+			return err
+		}
+		for _, entry := range entries {
+			name := entry.Name()
+			if dir != "." {
+				name = dir + "/" + name
+			}
+			if name == ".stash-operation.json" {
+				continue
+			}
+			if !safeRestorePath(name) {
+				return errors.New("unsafe published profile path")
+			}
+			info, err := profile.Lstat(name)
+			if err != nil || info.Mode()&os.ModeSymlink != 0 {
+				return errors.New("unsafe published profile entry")
+			}
+			if info.IsDir() {
+				if err := visit(name, depth+1); err != nil {
+					return err
+				}
+				continue
+			}
+			if !info.Mode().IsRegular() || info.Mode().Perm()&0027 != 0 || info.Size() > profileFileLimit(name) || len(encoded) >= 256 {
+				return errors.New("unsafe published profile file")
+			}
+			f, err := profile.Open(name)
+			if err != nil {
+				return err
+			}
+			b, err := io.ReadAll(io.LimitReader(f, profileFileLimit(name)+1))
 			_ = f.Close()
-			return "", errors.New("unsafe published profile file")
+			if err != nil || int64(len(b)) > profileFileLimit(name) {
+				return errors.New("cannot read published profile file")
+			}
+			encoded[name] = base64.StdEncoding.EncodeToString(b)
 		}
-		limit := profileFileLimit(name)
-		b, err := io.ReadAll(io.LimitReader(f, limit+1))
-		_ = f.Close()
-		if err != nil || int64(len(b)) > limit {
-			return "", errors.New("cannot read published profile file")
-		}
-		encoded[name] = base64.StdEncoding.EncodeToString(b)
+		return nil
 	}
-	_, _, actual, err := operationFiles(encoded)
+	if err := visit(".", 0); err != nil {
+		return "", err
+	}
+	_, _, actual, err := checkedOperationFiles(encoded, true)
+	if err != nil && len(encoded) == len(profileFiles) {
+		_, _, actual, err = operationFiles(encoded)
+	}
 	if err != nil || actual != marker.Digest {
 		return "", errors.New("published profile digest mismatch")
 	}
 	return marker.Digest, nil
+}
+
+// safeRestorePath rejects paths that could escape the profile or carry runtime state.
+func safeRestorePath(name string) bool {
+	if !utf8.ValidString(name) || len(name) == 0 || len(name) > 1024 || path.Clean(name) != name || strings.HasPrefix(name, "/") || strings.ContainsAny(name, "\\\x00") {
+		return false
+	}
+	parts := strings.Split(name, "/")
+	if len(parts) > 8 {
+		return false
+	}
+	for _, part := range parts {
+		lower := strings.ToLower(part)
+		if part == "" || part == "." || part == ".." || len(part) > 255 || strings.HasPrefix(lower, ".stash") {
+			return false
+		}
+		switch lower {
+		case "browser", "browsers", "browser_data", "browser-data", "chromium", "chrome", "firefox", "sessions", "session":
+			return false
+		}
+		for _, suffix := range []string{".lock", ".pid", ".sock", ".tmp", ".pyc", "-wal", "-shm"} {
+			if strings.HasSuffix(lower, suffix) {
+				return false
+			}
+		}
+	}
+	return true
 }
