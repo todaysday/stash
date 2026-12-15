@@ -18,10 +18,11 @@ import (
 )
 
 var (
-	keyPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
-	assignment = regexp.MustCompile(`^[\t ]*(?:export[\t ]+)?([A-Za-z_][A-Za-z0-9_]*)[\t ]*[=:][\t ]*`)
-	ErrSyntax  = errors.New("invalid or unsupported dotenv syntax")
-	ErrVersion = errors.New("file changed; reload before saving")
+	keyPattern          = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	assignment          = regexp.MustCompile(`^[\t ]*(?:export[\t ]+)?([A-Za-z_][A-Za-z0-9_]*)[\t ]*[=:][\t ]*`)
+	commentedAssignment = regexp.MustCompile(`^[\t ]*(?:export[\t ]+)?([A-Za-z_][A-Za-z0-9_]*)[\t ]*=`)
+	ErrSyntax           = errors.New("invalid or unsupported dotenv syntax")
+	ErrVersion          = errors.New("file changed; reload before saving")
 )
 
 type record struct {
@@ -222,7 +223,13 @@ func ExampleFields(path string) map[string]string {
 		if comment {
 			line = strings.TrimSpace(strings.TrimPrefix(line, "#"))
 		}
-		if match := assignment.FindStringSubmatch(line); len(match) > 0 {
+		matcher := assignment
+		if comment {
+			// Colon is supported for active dotenv entries, but prose such as
+			// "Optional: use the default" is not a commented variable example.
+			matcher = commentedAssignment
+		}
+		if match := matcher.FindStringSubmatch(line); len(match) > 0 {
 			fields[match[1]] = strings.Join(comments, " ")
 			comments = nil
 		} else if comment {

@@ -48,6 +48,25 @@ func TestDocumentRejectsAmbiguousInputs(t *testing.T) {
 	}
 }
 
+func TestExampleFieldsIgnoresColonProseAndKeepsAssignments(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "example.env")
+	data := "# Optional: own paths (delete line to use defaults)\n# CONFIG_PATH=/srv/config.json\nACTIVE: value\n"
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	fields := ExampleFields(path)
+	if _, ok := fields["Optional"]; ok {
+		t.Fatalf("prose parsed as field: %v", fields)
+	}
+	if fields["CONFIG_PATH"] == "" {
+		t.Fatalf("commented example assignment missing: %v", fields)
+	}
+	if _, ok := fields["ACTIVE"]; !ok {
+		t.Fatalf("active colon assignment missing: %v", fields)
+	}
+}
+
 func TestWorkspaceConflictAndAtomicReplacement(t *testing.T) {
 	dir := t.TempDir()
 	lock := filepath.Join(dir, "lock")

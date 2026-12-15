@@ -31,3 +31,11 @@ func TestEnvPageUsesOneGlobalApplyAction(t *testing.T) {
 	require.Contains(t, html, "Rollback restores retained .env settings only.")
 	require.Contains(t, html, "current saved files")
 }
+
+func TestProfileKeyFilterDoesNotAffectOtherWorkspaces(t *testing.T) {
+	for _, group := range []string{"text_generator", "pin_generator", "uniqualizer", "publisher", "warmer", "analytics", "telegram"} {
+		require.True(t, visibleEnvKey(group, "LEGACY_PATH", false), group)
+	}
+	require.True(t, visibleEnvKey("telegram", "PINPROFIT_TELEGRAM_TOPICS", false))
+	require.True(t, visibleEnvKey("other", "LEGACY_PATH", true))
+}

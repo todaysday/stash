@@ -97,3 +97,103 @@ func TestEnvEditorAccessAndSave(t *testing.T) {
 	require.Contains(t, page.Body.String(), "Services to recreate: text")
 	require.NotContains(t, page.Body.String(), "synthetic-secret-after")
 }
+
+func TestProfileSettingsPageAndSave(t *testing.T) {
+	dir := t.TempDir()
+	lock := filepath.Join(dir, "lock")
+	require.NoError(t, os.WriteFile(lock, nil, 0600))
+	groups := []envfile.Group{}
+	contents := map[string]string{
+		"text_generator": "TEXT_GEN_MODEL=old\nTEXT_GEN_SHEET_ID=legacy\n",
+		"pin_generator":  "PIN_OPENAI_MODEL=pin\nPIN_PROMPT_PATH=legacy\n",
+		"uniqualizer":    "UNIQ_MODEL=uniq\nUNIQ_NICHE_PROFILE=legacy\n",
+		"publisher":      "PUBLISHER_MAX_PARALLEL=1\nPUBLISHER_CONFIG_PATH=legacy\n",
+		"warmer":         "WARMER_MAX_PARALLEL=1\nWARMER_CONFIG_PATH=legacy\n",
+		"analytics":      "ANALYTICS_STATS_SHEET_ID=stats\nANALYTICS_TOKEN_PATH=legacy\n",
+		"telegram":       "BOT_TOKEN=secret\nPINPROFIT_TELEGRAM_TOPICS=legacy\n",
+		"other":          "OTHER_SETTING=present\n",
+	}
+	for _, id := range []string{"text_generator", "pin_generator", "uniqualizer", "publisher", "warmer", "analytics", "telegram", "other"} {
+		file := filepath.Join(dir, id+".env")
+		require.NoError(t, os.WriteFile(file, []byte(contents[id]), 0600))
+		g := envfile.Group{ID: id, Label: id, File: file, Services: []string{id}}
+		if id == "text_generator" {
+			g.ProfileRoot = filepath.Join(dir, "profiles")
+		}
+		groups = append(groups, g)
+	}
+	editor, err := envfile.NewWorkspace(envfile.Manifest{ID: "demo", Lock: lock, Groups: groups}, filepath.Join(dir, "state"))
+	require.NoError(t, err)
+	require.NoError(t, editor.Init())
+	pass, err := bcrypt.GenerateFromPassword([]byte("fixture-pass"), bcrypt.MinCost)
+	require.NoError(t, err)
+	authFile := filepath.Join(dir, "auth.yml")
+	require.NoError(t, os.WriteFile(authFile, []byte("users:\n  - name: editor\n    password: '"+string(pass)+"'\n    permissions:\n      - prefix: 'env/demo/text_generator'\n        access: rw\n      - prefix: 'env/demo/pin_generator'\n        access: rw\n      - prefix: 'env/demo/uniqualizer'\n        access: rw\n      - prefix: 'env/demo/publisher'\n        access: rw\n      - prefix: 'env/demo/warmer'\n        access: rw\n      - prefix: 'env/demo/analytics'\n        access: rw\n      - prefix: 'env/demo/telegram'\n        access: rw\n      - prefix: 'env/demo/other'\n        access: rw\n"), 0600))
+	db, err := store.New(filepath.Join(dir, "sessions.sqlite3"))
+	require.NoError(t, err)
+	defer db.Close()
+	accounts, err := auth.New(authFile, time.Hour, false, db, VerifyAuthConfig)
+	require.NoError(t, err)
+	require.NoError(t, accounts.Activate(t.Context()))
+	srv, err := New(Deps{Env: editor, Auth: accounts}, Config{})
+	require.NoError(t, err)
+	handler := srv.routes()
+	request := func(method, path string, form url.Values, session *http.Cookie) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		if session != nil {
+			req.AddCookie(session)
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		return w
+	}
+	login := request(http.MethodPost, "/login", url.Values{"username": {"editor"}, "password": {"fixture-pass"}}, nil)
+	require.Equal(t, http.StatusSeeOther, login.Code)
+	session := login.Result().Cookies()[0]
+	page := request(http.MethodGet, "/", nil, session)
+	require.Equal(t, http.StatusOK, page.Code)
+	html := page.Body.String()
+	for _, want := range []string{"TEXT_GEN_MODEL", "PIN_OPENAI_MODEL", "UNIQ_MODEL", "OTHER_SETTING", "PUBLISHER_MAX_PARALLEL", "PUBLISHER_PINS_PER_ACCOUNT_PER_RUN", "AUDIENCE_TZ_OFFSET_HOURS", "WARMER_MAX_PARALLEL", "WARMER_SESSION_DURATION_MIN", "WARMER_SESSIONS_PER_DAY", "WARMER_WARMUP_DAYS", "WARMER_MAX_FOLLOWS_TOTAL", "ANALYTICS_STATS_SHEET_ID", "ANALYTICS_STATS_SHEET_NAME", "Управление контентными профилями", "/web/env/profiles/text_generator", "Лист1"} {
+		require.Contains(t, html, want)
+	}
+	for _, hidden := range []string{"TEXT_GEN_SHEET_ID", "PIN_PROMPT_PATH", "UNIQ_NICHE_PROFILE", "PINPROFIT_TELEGRAM_TOPICS", "PUBLISHER_CONFIG_PATH", "WARMER_CONFIG_PATH", "ANALYTICS_TOKEN_PATH"} {
+		require.NotContains(t, html, hidden)
+	}
+	require.Equal(t, 2, strings.Count(html, "Add variable"))
+	filtered := request(http.MethodGet, "/?q=UNIQ_NICHE_PROFILE", nil, session)
+	require.NotContains(t, filtered.Body.String(), `name="key" value="UNIQ_NICHE_PROFILE"`)
+	csrf := regexp.MustCompile(`name="csrf" value="([^"]+)"`).FindStringSubmatch(html)
+	require.Len(t, csrf, 2)
+	form := url.Values{"csrf": {csrf[1]}, "group": {"text_generator"}, "version": {envfile.Digest([]byte(contents["text_generator"]))}, "key": {"TEXT_GEN_MODEL"}, "value": {"new"}, "action": {"save"}}
+	require.Equal(t, http.StatusSeeOther, request(http.MethodPost, "/web/env/save", form, session).Code)
+	saved, err := os.ReadFile(groups[0].File)
+	require.NoError(t, err)
+	require.Contains(t, string(saved), "TEXT_GEN_SHEET_ID=legacy")
+	require.Contains(t, string(saved), `TEXT_GEN_MODEL="new"`)
+	for _, tc := range []struct{ group, key string }{
+		{"text_generator", "TEXT_GEN_SHEET_ID"}, {"pin_generator", "PIN_PROMPT_PATH"},
+		{"uniqualizer", "UNIQ_NICHE_PROFILE"}, {"publisher", "PUBLISHER_CONFIG_PATH"},
+		{"warmer", "WARMER_CONFIG_PATH"}, {"analytics", "ANALYTICS_TOKEN_PATH"},
+		{"telegram", "PINPROFIT_TELEGRAM_TOPICS"},
+	} {
+		form.Set("group", tc.group)
+		form.Set("key", tc.key)
+		require.Equal(t, http.StatusBadRequest, request(http.MethodPost, "/web/env/save", form, session).Code)
+		filtered := request(http.MethodGet, "/?q="+tc.key, nil, session)
+		require.NotContains(t, filtered.Body.String(), `name="key" value="`+tc.key+`"`)
+	}
+	for _, tc := range []struct{ group, key string }{
+		{"pin_generator", "PIN_OPENAI_MODEL"}, {"uniqualizer", "UNIQ_MODEL"},
+		{"publisher", "PUBLISHER_MAX_PARALLEL"}, {"warmer", "WARMER_MAX_PARALLEL"},
+		{"analytics", "ANALYTICS_STATS_SHEET_ID"},
+	} {
+		form.Set("group", tc.group)
+		form.Set("key", tc.key)
+		form.Set("version", envfile.Digest([]byte(contents[tc.group])))
+		require.Equal(t, http.StatusSeeOther, request(http.MethodPost, "/web/env/save", form, session).Code)
+		filtered := request(http.MethodGet, "/?q="+tc.key, nil, session)
+		require.Contains(t, filtered.Body.String(), `name="key" value="`+tc.key+`"`)
+	}
+}

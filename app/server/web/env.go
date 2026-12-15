@@ -92,11 +92,13 @@ type envRow struct {
 
 type envGroup struct {
 	envfile.Group
-	Rows    []envRow
-	Version string
-	Error   string
-	Write   bool
-	Pending bool
+	Rows            []envRow
+	Version         string
+	Error           string
+	Write           bool
+	Pending         bool
+	ProfileSettings bool
+	ProfileLink     bool
 }
 
 type envPage struct {
@@ -124,6 +126,9 @@ func (h *Handler) renderEnv(w http.ResponseWriter, r *http.Request, code int, me
 	page.Versions = string(versions)
 	apply := err == nil && len(pending) > 0
 	rollback := err == nil && (len(pending) > 0 || h.Env.HasRollback())
+	profileGroup, profileSettings := h.Env.Group("text_generator")
+	profileSettings = profileSettings && profileGroup.ProfileRoot != ""
+	profileLink := profileSettings && h.Auth.CheckUserPermission(user, h.envScope("text_generator"), true)
 	for _, g := range h.Env.Groups {
 		scope := h.envScope(g.ID)
 		write := h.Auth.CheckUserPermission(user, scope, true)
@@ -137,13 +142,14 @@ func (h *Handler) renderEnv(w http.ResponseWriter, r *http.Request, code int, me
 		if !h.Auth.CheckUserPermission(user, scope, false) {
 			continue
 		}
-		display := envGroup{Group: g, Write: write, Pending: dirty}
+		display := envGroup{Group: g, Write: write, Pending: dirty,
+			ProfileSettings: profileSettings && isProfileSettingsGroup(g.ID), ProfileLink: profileLink}
 		snap, err := envfile.ReadFile(g.File)
 		if err != nil {
 			display.Error = err.Error()
 		} else {
 			display.Version = envfile.Digest(snap.Data)
-			display.Rows = makeEnvRows(g, snap.Doc.Values, page.Query)
+			display.Rows = makeEnvRows(g, snap.Doc.Values, page.Query, profileSettings)
 		}
 		page.Groups = append(page.Groups, display)
 		if dirty {
@@ -169,7 +175,34 @@ func (h *Handler) renderEnv(w http.ResponseWriter, r *http.Request, code int, me
 	_ = h.tmpl.ExecuteTemplate(w, "env.html", page)
 }
 
-func makeEnvRows(g envfile.Group, values map[string]string, filter string) []envRow {
+var profileSettingKeys = map[string][]string{
+	"text_generator": {"TEXT_GEN_MODEL"},
+	"pin_generator":  {"FAL_KEY", "PIN_OPENAI_MODEL", "PIN_OPENAI_SIZE"},
+	"uniqualizer":    {"UNIQ_MODEL", "UNIQ_MIN_SOURCE_ROW"},
+	"publisher":      {"PUBLISHER_MAX_PARALLEL", "PUBLISHER_PINS_PER_ACCOUNT_PER_RUN", "AUDIENCE_TZ_OFFSET_HOURS"},
+	"warmer":         {"WARMER_MAX_PARALLEL", "WARMER_SESSION_DURATION_MIN", "WARMER_SESSIONS_PER_DAY", "WARMER_WARMUP_DAYS", "WARMER_MAX_FOLLOWS_TOTAL"},
+	"analytics":      {"ANALYTICS_STATS_SHEET_ID", "ANALYTICS_STATS_SHEET_NAME"},
+}
+
+func isProfileSettingsGroup(id string) bool {
+	_, ok := profileSettingKeys[id]
+	return ok
+}
+
+func visibleEnvKey(group, key string, profileSettings bool) bool {
+	if !profileSettings {
+		return true
+	}
+	if group == "telegram" && key == "PINPROFIT_TELEGRAM_TOPICS" {
+		return false
+	}
+	if keys, ok := profileSettingKeys[group]; ok {
+		return slices.Contains(keys, key)
+	}
+	return true
+}
+
+func makeEnvRows(g envfile.Group, values map[string]string, filter string, profileSettings bool) []envRow {
 	examples := envfile.ExampleFields(g.Example)
 	keys := make([]string, 0, len(examples)+len(values))
 	for key := range examples {
@@ -178,10 +211,16 @@ func makeEnvRows(g envfile.Group, values map[string]string, filter string) []env
 	for key := range values {
 		keys = append(keys, key)
 	}
+	if profileSettings {
+		keys = append(keys, profileSettingKeys[g.ID]...)
+	}
 	slices.Sort(keys)
 	keys = slices.Compact(keys)
 	rows := make([]envRow, 0, len(keys))
 	for _, key := range keys {
+		if !visibleEnvKey(g.ID, key, profileSettings) {
+			continue
+		}
 		if !strings.Contains(strings.ToLower(key+" "+examples[key]), strings.ToLower(filter)) {
 			continue
 		}
@@ -204,6 +243,12 @@ func (h *Handler) envSave(w http.ResponseWriter, r *http.Request) {
 	group, ok := h.Env.Group(r.PostForm.Get("group"))
 	if !ok || !h.Auth.CheckUserPermission(user, h.envScope(group.ID), true) {
 		http.Error(w, "Forbidden", http.StatusForbidden)
+		return
+	}
+	profileGroup, profileSettings := h.Env.Group("text_generator")
+	profileSettings = profileSettings && profileGroup.ProfileRoot != ""
+	if !visibleEnvKey(group.ID, r.PostForm.Get("key"), profileSettings) {
+		http.Error(w, "Setting is managed automatically or by a content profile", http.StatusBadRequest)
 		return
 	}
 	action := r.PostForm.Get("action")
