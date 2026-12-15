@@ -35,3 +35,5 @@ Updated the stale server test assertion to match the UI label while retaining th
 ## Profile settings UI and dotenv examples — 2026-12-16
 
 Reviewed commented dotenv assignment parsing and profile-backed settings visibility/edit restrictions. Added regression coverage for colon prose, assignment parsing, profile-specific key visibility and denied writes to managed keys. Code Simplifier review found no behavior-preserving simplification that improves clarity. Focused Go packages passed: `go test ./app/envfile ./app/server/web ./app/server`; `git diff --check` passed. Live UI rollout/acceptance is tracked in `openspec/TODO.md`.
+
+Built and deployed Linux amd64 binary `72c4e49` to Datalix after confirming the active systemd unit and private Tailscale listener. Binary remains root-owned mode 0755; rollback copy is root-only under `/root/pinprofit-stash-env-rollback-72c4e49`. Service restarted active and reported revision `72c4e49`; private `/` redirects to login (HTTP 303), `/login` loads (HTTP 200). No authenticated session was used, so profile-specific rendered fields still need an authenticated smoke check; see `openspec/TODO.md`.
