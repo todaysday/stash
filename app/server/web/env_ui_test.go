@@ -89,6 +89,7 @@ func TestGoogleCredentialEditorsAndPathFiltering(t *testing.T) {
 	require.NoError(t, tmpl.ExecuteTemplate(&body, "env.html", page))
 	html := body.String()
 	require.Contains(t, html, "Google Service Account")
+	require.Regexp(t, `<strong>Google Service Account</strong>\s+· Hidden`, html)
 	require.Contains(t, html, "Edit Google Service Account")
 	require.Contains(t, html, "Google OAuth Token")
 	require.Contains(t, html, "PINPROFIT_CONTENT_ROOT_FOLDER_ID")
@@ -98,6 +99,41 @@ func TestGoogleCredentialEditorsAndPathFiltering(t *testing.T) {
 	require.NotContains(t, html, "/app/service_account.json")
 	require.NotContains(t, html, "/app/token.json")
 	require.NotContains(t, html, "Add variable")
+}
+
+func TestSecretSummaryReportsNonemptyValueWithoutDisclosure(t *testing.T) {
+	tmpl, err := template.ParseFiles("templates/env.html")
+	require.NoError(t, err)
+	example := filepath.Join(t.TempDir(), "example.env")
+	require.NoError(t, os.WriteFile(example, []byte("FOXPROFILE_SERVICE_TOKEN=\n"), 0600))
+	for _, tc := range []struct {
+		name, value, want string
+		exists            bool
+	}{
+		{"populated", "synthetic-secret-value", "Заполнено · скрыто", true},
+		{"empty", "", "Не заполнено", true},
+		{"whitespace", "  \t ", "Не заполнено", true},
+		{"missing", "", "Не заполнено", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			group := envfile.Group{ID: "foxprofile", Secrets: []string{"FOXPROFILE_SERVICE_TOKEN"}}
+			values := map[string]string{}
+			if tc.exists {
+				values["FOXPROFILE_SERVICE_TOKEN"] = tc.value
+			}
+			group.Example = example
+			rows := makeEnvRows(group, values, "", false)
+			require.Len(t, rows, 1)
+			require.Equal(t, tc.exists, rows[0].Exists)
+			var body bytes.Buffer
+			require.NoError(t, tmpl.ExecuteTemplate(&body, "env.html", envPage{Groups: []envGroup{{Group: group, Rows: rows, Write: true}}}))
+			require.Contains(t, body.String(), tc.want)
+			require.NotContains(t, body.String(), "synthetic-secret-value")
+		})
+	}
+	rows := makeEnvRows(envfile.Group{ID: "pin_generator"}, map[string]string{"FAL_KEY": "fal-secret"}, "FAL_KEY", true)
+	require.True(t, rows[0].SecretFilled)
+	require.Empty(t, rows[0].Value)
 }
 
 func TestProfileAIProviderFieldsAndPinGeneratorScope(t *testing.T) {

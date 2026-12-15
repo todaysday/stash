@@ -92,7 +92,7 @@ func (h *Handler) envAuthorizedPost(w http.ResponseWriter, r *http.Request) bool
 type envRow struct {
 	Key, Label, Value, DefaultValue, Description, FileLabel, Section string
 	SourceGroup, SourceVersion                                       string
-	Exists, Secret, File, PathOnly, EffectiveDefault                 bool
+	Exists, Secret, SecretFilled, File, PathOnly, EffectiveDefault   bool
 	SourceWrite                                                      bool
 	Choices                                                          []string
 }
@@ -341,6 +341,7 @@ func makeEnvRows(g envfile.Group, values map[string]string, filter string, profi
 		value, exists := values[key]
 		asset, file := g.FileAsset(key, value)
 		secret := g.Secret(key) || profileSettings && g.ID == "pin_generator" && key == "FAL_KEY"
+		secretFilled := secret && strings.TrimSpace(value) != ""
 		label, fileLabel := key, ""
 		defaultValue := ""
 		if profileSettings && (!exists || value == "") {
@@ -390,7 +391,7 @@ func makeEnvRows(g envfile.Group, values map[string]string, filter string, profi
 			section = aiFieldSection(key)
 		}
 		rows = append(rows, envRow{Key: key, Label: label, Value: value, DefaultValue: defaultValue, Description: description, FileLabel: fileLabel, Section: section,
-			Secret: secret, Exists: exists, File: file, PathOnly: pathOnly, EffectiveDefault: effectiveDefault, Choices: g.Choices[key]})
+			Secret: secret, SecretFilled: secretFilled, Exists: exists, File: file, PathOnly: pathOnly, EffectiveDefault: effectiveDefault, Choices: g.Choices[key]})
 	}
 	if profileSettings && g.ID == "ai" {
 		sectionOrder := map[string]int{"Shared AI settings": 0, "OpenRouter (Fal)": 1, "OpenRouter": 2, "OpenAI": 3}

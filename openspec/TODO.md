@@ -1,5 +1,7 @@
 # Follow-up
 
+- [ ] After deploying secret field status, verify populated and empty secret summaries with an authorized account; check file-path editors still describe paths without implying file contents.
+
 - [ ] After deploying the Fal key placement, verify with authorized accounts that FAL_KEY appears beside PIN_FAL_MODEL, remains masked, saves to pin_generator, and respects mixed group permissions and Apply.
 
 - [x] Deploy the content-profile navigation section on Datalix in binary `5d283b9`; service is active and the private login gate is verified below.
