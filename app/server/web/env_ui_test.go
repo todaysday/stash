@@ -2,11 +2,21 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"html/template"
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"github.com/umputun/stash/app/envfile"
+	"github.com/umputun/stash/app/server/internal/cookie"
+	"github.com/umputun/stash/app/server/web/mocks"
 )
 
 func TestEnvPageUsesOneGlobalApplyAction(t *testing.T) {
@@ -38,4 +48,217 @@ func TestProfileKeyFilterDoesNotAffectOtherWorkspaces(t *testing.T) {
 	}
 	require.True(t, visibleEnvKey("telegram", "PINPROFIT_TELEGRAM_TOPICS", false))
 	require.True(t, visibleEnvKey("other", "LEGACY_PATH", true))
+}
+
+func TestGoogleCredentialEditorsAndPathFiltering(t *testing.T) {
+	dir := t.TempDir()
+	group := envfile.Group{ID: "google", Label: "Google", FileRoot: dir, FilePrefix: "/app"}
+	values := map[string]string{
+		"GOOGLE_SA_FILE":                    "/app/service_account.json",
+		"GOOGLE_OAUTH_TOKEN_PATH":           "/app/token.json",
+		"GOOGLE_SERVICE_ACCOUNT_PATH":       "/app/service_account.json",
+		"PINPROFIT_CONTENT_ROOT_FOLDER_ID":  "folder-id",
+		"GOOGLE_OAUTH_DISCOVERY_CACHE_PATH": "./cache.json",
+	}
+	rows := makeEnvRows(group, values, "", true)
+	require.Len(t, rows, 4)
+	byKey := make(map[string]envRow, len(rows))
+	for _, row := range rows {
+		byKey[row.Key] = row
+	}
+	require.NotContains(t, byKey, "GOOGLE_SERVICE_ACCOUNT_PATH")
+	require.Equal(t, "Google Service Account", byKey["GOOGLE_SA_FILE"].Label)
+	require.Equal(t, "Edit Google Service Account", byKey["GOOGLE_SA_FILE"].FileLabel)
+	require.True(t, byKey["GOOGLE_SA_FILE"].File)
+	require.True(t, byKey["GOOGLE_SA_FILE"].PathOnly)
+	require.Equal(t, "Google OAuth Token", byKey["GOOGLE_OAUTH_TOKEN_PATH"].Label)
+	require.True(t, byKey["GOOGLE_OAUTH_TOKEN_PATH"].PathOnly)
+	require.False(t, byKey["PINPROFIT_CONTENT_ROOT_FOLDER_ID"].PathOnly)
+	require.False(t, byKey["GOOGLE_OAUTH_DISCOVERY_CACHE_PATH"].PathOnly)
+	require.Len(t, makeEnvRows(group, values, "", false), 5, "non-profile Google workspaces keep existing fields")
+
+	tmpl, err := template.ParseFiles("templates/env.html")
+	require.NoError(t, err)
+	page := envPage{BaseURL: "/stash", Title: "Stash", Groups: []envGroup{{Group: group, Rows: rows, Write: true, NoAdd: true}}}
+	var body bytes.Buffer
+	require.NoError(t, tmpl.ExecuteTemplate(&body, "env.html", page))
+	html := body.String()
+	require.Contains(t, html, "Google Service Account")
+	require.Contains(t, html, "Edit Google Service Account")
+	require.Contains(t, html, "Google OAuth Token")
+	require.Contains(t, html, "PINPROFIT_CONTENT_ROOT_FOLDER_ID")
+	require.NotContains(t, html, `name="key" value="GOOGLE_SA_FILE"`)
+	require.NotContains(t, html, `name="key" value="GOOGLE_OAUTH_TOKEN_PATH"`)
+	require.NotContains(t, html, "GOOGLE_SERVICE_ACCOUNT_PATH")
+	require.NotContains(t, html, "/app/service_account.json")
+	require.NotContains(t, html, "/app/token.json")
+	require.NotContains(t, html, "Add variable")
+}
+
+func TestProfileAIProviderFieldsAndPinGeneratorScope(t *testing.T) {
+	aiGroup := envfile.Group{ID: "ai", Label: "Shared AI", Choices: map[string][]string{"LLM_PROVIDER": {"openrouter", "openai"}}}
+	aiValues := map[string]string{
+		"LLM_PROVIDER": "openrouter", "OPENROUTER_API_KEY": "openrouter-secret", "PIN_FAL_MODEL": "fal-model",
+		"CONSULTANT_OPENROUTER_MODEL": "consultant-fal", "OPENAI_API_KEY": "openai-secret",
+		"PIN_OPENAI_MODEL": "openai-model", "CONSULTANT_OPENAI_MODEL": "consultant-openai",
+	}
+	aiRows := makeEnvRows(aiGroup, aiValues, "", true)
+	require.Len(t, aiRows, 7)
+	aiByKey := make(map[string]envRow, len(aiRows))
+	for _, row := range aiRows {
+		aiByKey[row.Key] = row
+	}
+	require.Equal(t, "Shared AI settings", aiByKey["LLM_PROVIDER"].Section)
+	require.Equal(t, "Fal model for Pinterest pins", aiByKey["PIN_FAL_MODEL"].Label)
+	require.Contains(t, aiByKey["PIN_FAL_MODEL"].Description, "Fal endpoint")
+	sections := map[string]int{}
+	for _, row := range aiRows {
+		if row.Section != "" {
+			sections[row.Section]++
+		}
+	}
+	require.Equal(t, 1, sections["Shared AI settings"])
+	require.Equal(t, 1, sections["OpenRouter (Fal)"])
+	require.Equal(t, 1, sections["OpenAI"])
+	require.Empty(t, aiByKey["OPENROUTER_API_KEY"].Value)
+	require.Empty(t, aiByKey["OPENAI_API_KEY"].Value)
+	defaults := makeEnvRows(aiGroup, nil, "", true)
+	defaultsByKey := make(map[string]envRow, len(defaults))
+	for _, row := range defaults {
+		defaultsByKey[row.Key] = row
+	}
+	require.Equal(t, "fal-ai/gpt-image-2/edit", defaultsByKey["PIN_FAL_MODEL"].DefaultValue)
+	require.Equal(t, "gpt-image-2", defaultsByKey["PIN_OPENAI_MODEL"].DefaultValue)
+	require.Equal(t, "openrouter/free", defaultsByKey["CONSULTANT_OPENROUTER_MODEL"].DefaultValue)
+	require.Equal(t, "gpt-6.1-terra", defaultsByKey["CONSULTANT_OPENAI_MODEL"].DefaultValue)
+	filtered := makeEnvRows(aiGroup, aiValues, "openai", true)
+	for _, row := range filtered {
+		require.Contains(t, strings.ToLower(row.Section+" "+row.Key+" "+row.Description), "openai")
+	}
+	require.NotContains(t, filtered, aiByKey["PIN_FAL_MODEL"])
+
+	pinGroup := envfile.Group{ID: "pin_generator", Label: "Pin Generator"}
+	pinValues := map[string]string{
+		"FAL_KEY": "fal-secret", "PIN_FAL_MODEL": "stale-fal-model",
+		"PIN_OPENAI_MODEL": "stale-openai-model", "PIN_OPENAI_SIZE": "stale-size",
+	}
+	pinRows := makeEnvRows(pinGroup, pinValues, "", true)
+	require.Len(t, pinRows, 2)
+	require.Equal(t, []string{"FAL_KEY", "PIN_IMAGE_SIZE"}, []string{pinRows[0].Key, pinRows[1].Key})
+	require.True(t, pinRows[1].EffectiveDefault)
+	require.Equal(t, "1024x1824", pinRows[1].DefaultValue)
+	require.False(t, pinRows[1].Exists)
+	legacyValues := maps.Clone(pinValues)
+	legacyValues["PIN_IMAGE_SIZE"] = "legacy-size"
+	require.Len(t, makeEnvRows(pinGroup, legacyValues, "", false), 5, "non-profile workspaces retain existing settings")
+}
+
+func TestProfileSettingsTemplateShowsEffectiveSizeAndSharedProviderGroups(t *testing.T) {
+	tmpl, err := template.ParseFiles("templates/env.html")
+	require.NoError(t, err)
+	aiRows := makeEnvRows(envfile.Group{ID: "ai", Label: "Shared AI"}, map[string]string{}, "", true)
+	pinRows := makeEnvRows(envfile.Group{ID: "pin_generator", Label: "Pin Generator"}, map[string]string{}, "", true)
+	page := envPage{BaseURL: "/stash", Title: "Stash", Groups: []envGroup{
+		{Group: envfile.Group{ID: "ai", Label: "Shared AI"}, Rows: aiRows, Write: true},
+		{Group: envfile.Group{ID: "pin_generator", Label: "Pin Generator"}, Rows: pinRows, Write: true, ProfileSettings: true},
+	}}
+	var body bytes.Buffer
+	require.NoError(t, tmpl.ExecuteTemplate(&body, "env.html", page))
+	html := body.String()
+	require.Contains(t, html, "OpenRouter (Fal)")
+	require.Contains(t, html, "PIN_OPENAI_MODEL")
+	require.Equal(t, 1, strings.Count(html, "<h3>OpenRouter (Fal)</h3>"))
+	require.Equal(t, 1, strings.Count(html, "<h3>OpenAI</h3>"))
+	require.Contains(t, html, "Effective default (not saved): <code>1024x1824</code>")
+	require.Contains(t, html, "При выборе OpenRouter пины генерирует Fal")
+	require.NotContains(t, html, "settings generation are taken from the selected profile")
+}
+
+func TestGoogleCredentialPathMutationBlockedAndOtherSettingsSave(t *testing.T) {
+	dir := t.TempDir()
+	state := filepath.Join(dir, "state")
+	googleEnv := filepath.Join(dir, "google.env")
+	textEnv := filepath.Join(dir, "text.env")
+	googleContents := []byte("GOOGLE_SA_FILE=/app/service_account.json\nGOOGLE_OAUTH_TOKEN_PATH=/app/token.json\n" +
+		"GOOGLE_SERVICE_ACCOUNT_PATH=/app/service_account.json\nPINPROFIT_CONTENT_ROOT_FOLDER_ID=old-folder\nGOOGLE_OAUTH_DISCOVERY_CACHE_PATH=./cache.json\n")
+	require.NoError(t, os.WriteFile(googleEnv, googleContents, 0600))
+	require.NoError(t, os.WriteFile(textEnv, []byte("TEXT_GEN_MODEL=old\n"), 0600))
+	workspace, err := envfile.NewWorkspace(envfile.Manifest{ID: "demo", Lock: filepath.Join(state, "operations.lock"), Groups: []envfile.Group{
+		{ID: "google", Label: "Google", File: googleEnv, Services: []string{"collector"}, FileRoot: filepath.Join(dir, "assets"), FilePrefix: "/app"},
+		{ID: "text_generator", Label: "Text Generator", File: textEnv, Services: []string{"text"}, ProfileRoot: filepath.Join(dir, "profiles")},
+	}}, state)
+	require.NoError(t, err)
+	auth := &mocks.AuthProviderMock{
+		GetSessionUserFunc:      func(context.Context, string) (string, bool) { return "editor", true },
+		CheckUserPermissionFunc: func(string, string, bool) bool { return true },
+	}
+	h := &Handler{Deps: Deps{Env: workspace, Auth: auth}}
+	h.envCSRF[0] = 1
+
+	post := func(key, value, version string) *httptest.ResponseRecorder {
+		t.Helper()
+		form := url.Values{"group": {"google"}, "key": {key}, "value": {value}, "version": {version}, "action": {"save"}}
+		req := httptest.NewRequest(http.MethodPost, "/web/env/save", strings.NewReader(""))
+		req.AddCookie(&http.Cookie{Name: cookie.SessionCookieNames[0], Value: "editor-session"})
+		form.Set("csrf", h.envToken(req))
+		req = httptest.NewRequest(http.MethodPost, "/web/env/save", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.AddCookie(&http.Cookie{Name: cookie.SessionCookieNames[0], Value: "editor-session"})
+		rec := httptest.NewRecorder()
+		h.envSave(rec, req)
+		return rec
+	}
+
+	for _, key := range []string{"GOOGLE_SA_FILE", "GOOGLE_OAUTH_TOKEN_PATH", "GOOGLE_SERVICE_ACCOUNT_PATH"} {
+		response := post(key, "/app/changed.json", envfile.Digest(googleContents))
+		require.Equal(t, http.StatusBadRequest, response.Code, key)
+	}
+	require.Equal(t, http.StatusSeeOther, post("PINPROFIT_CONTENT_ROOT_FOLDER_ID", "new-folder", envfile.Digest(googleContents)).Code)
+	after, err := os.ReadFile(googleEnv)
+	require.NoError(t, err)
+	saved, err := envfile.Parse(after)
+	require.NoError(t, err)
+	require.Equal(t, "new-folder", saved.Values["PINPROFIT_CONTENT_ROOT_FOLDER_ID"])
+
+	version := envfile.Digest(after)
+	require.Equal(t, http.StatusSeeOther, post("GOOGLE_OAUTH_DISCOVERY_CACHE_PATH", "./next-cache.json", version).Code)
+	updated, err := os.ReadFile(googleEnv)
+	require.NoError(t, err)
+	saved, err = envfile.Parse(updated)
+	require.NoError(t, err)
+	require.Equal(t, "./next-cache.json", saved.Values["GOOGLE_OAUTH_DISCOVERY_CACHE_PATH"])
+}
+
+func TestGoogleCredentialFileEditorsKeepGroupWriteAccess(t *testing.T) {
+	dir := t.TempDir()
+	envPath := filepath.Join(dir, "google.env")
+	fileRoot := filepath.Join(dir, "google")
+	require.NoError(t, os.Mkdir(fileRoot, 0700))
+	require.NoError(t, os.WriteFile(envPath, []byte("GOOGLE_SA_FILE=/app/service_account.json\nGOOGLE_OAUTH_TOKEN_PATH=/app/token.json\n"+
+		"GOOGLE_SERVICE_ACCOUNT_PATH=/app/service_account.json\nGOOGLE_OAUTH_DISCOVERY_CACHE_PATH=./cache.json\n"), 0600))
+	textEnv := filepath.Join(dir, "text.env")
+	require.NoError(t, os.WriteFile(textEnv, []byte("TEXT_GEN_MODEL=default\n"), 0600))
+	state := filepath.Join(dir, "state")
+	workspace, err := envfile.NewWorkspace(envfile.Manifest{ID: "demo", Lock: filepath.Join(state, "operations.lock"), Groups: []envfile.Group{
+		{ID: "google", File: envPath, Services: []string{"collector"}, FileRoot: fileRoot, FilePrefix: "/app"},
+		{ID: "text_generator", File: textEnv, Services: []string{"text"}, ProfileRoot: filepath.Join(dir, "profiles")},
+	}}, state)
+	require.NoError(t, err)
+	h := &Handler{Deps: Deps{Env: workspace, Auth: &mocks.AuthProviderMock{
+		GetSessionUserFunc:      func(context.Context, string) (string, bool) { return "editor", true },
+		CheckUserPermissionFunc: func(string, string, bool) bool { return true },
+	}}}
+	for _, item := range []struct{ key, file string }{{"GOOGLE_SA_FILE", "service_account.json"}, {"GOOGLE_OAUTH_TOKEN_PATH", "token.json"}, {"GOOGLE_OAUTH_DISCOVERY_CACHE_PATH", "cache.json"}} {
+		req := httptest.NewRequest(http.MethodGet, "/web/env/files/google/"+item.key, http.NoBody)
+		req.SetPathValue("group", "google")
+		req.SetPathValue("key", item.key)
+		asset, ok := h.editableFile(httptest.NewRecorder(), req)
+		require.True(t, ok, item.key)
+		require.Equal(t, filepath.Join(fileRoot, item.file), asset.Path)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/web/env/files/google/GOOGLE_SERVICE_ACCOUNT_PATH", http.NoBody)
+	req.SetPathValue("group", "google")
+	req.SetPathValue("key", "GOOGLE_SERVICE_ACCOUNT_PATH")
+	_, ok := h.editableFile(httptest.NewRecorder(), req)
+	require.False(t, ok, "redundant Google credential alias is inaccessible")
 }

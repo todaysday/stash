@@ -24,6 +24,10 @@ func (h *Handler) editableFile(w http.ResponseWriter, r *http.Request) (envfile.
 		http.NotFound(w, r)
 		return envfile.Asset{}, false
 	}
+	if googleProfileGroup(group, h.profileSettingsEnabled()) && r.PathValue("key") == "GOOGLE_SERVICE_ACCOUNT_PATH" {
+		http.NotFound(w, r)
+		return envfile.Asset{}, false
+	}
 	if !h.Auth.CheckUserPermission(h.getCurrentUser(r), h.envScope(group.ID), true) {
 		http.Error(w, "Forbidden", http.StatusForbidden)
 		return envfile.Asset{}, false

@@ -59,6 +59,11 @@ func (h *Handler) envScope(group string) string {
 	return "env/" + h.Env.ID + "/" + group
 }
 
+func (h *Handler) profileSettingsEnabled() bool {
+	group, ok := h.Env.Group("text_generator")
+	return ok && group.ProfileRoot != ""
+}
+
 func (h *Handler) envToken(r *http.Request) string {
 	for _, name := range cookie.SessionCookieNames {
 		if session, err := r.Cookie(name); err == nil {
@@ -85,9 +90,9 @@ func (h *Handler) envAuthorizedPost(w http.ResponseWriter, r *http.Request) bool
 }
 
 type envRow struct {
-	Key, Value, Description string
-	Exists, Secret, File    bool
-	Choices                 []string
+	Key, Label, Value, DefaultValue, Description, FileLabel, Section string
+	Exists, Secret, File, PathOnly, EffectiveDefault                 bool
+	Choices                                                          []string
 }
 
 type envGroup struct {
@@ -98,6 +103,7 @@ type envGroup struct {
 	Write           bool
 	Pending         bool
 	ProfileSettings bool
+	NoAdd           bool
 }
 
 type envPage struct {
@@ -125,8 +131,7 @@ func (h *Handler) renderEnv(w http.ResponseWriter, r *http.Request, code int, me
 	page.Versions = string(versions)
 	apply := err == nil && len(pending) > 0
 	rollback := err == nil && (len(pending) > 0 || h.Env.HasRollback())
-	profileGroup, profileSettings := h.Env.Group("text_generator")
-	profileSettings = profileSettings && profileGroup.ProfileRoot != ""
+	profileSettings := h.profileSettingsEnabled()
 	profileLink := profileSettings && h.Auth.CheckUserPermission(user, h.envScope("text_generator"), true)
 	profileSection := profileLink
 	for _, g := range h.Env.Groups {
@@ -146,7 +151,8 @@ func (h *Handler) renderEnv(w http.ResponseWriter, r *http.Request, code int, me
 			profileSection = true
 		}
 		display := envGroup{Group: g, Write: write, Pending: dirty,
-			ProfileSettings: profileSettings && isProfileSettingsGroup(g.ID)}
+			ProfileSettings: profileSettings && (isProfileSettingsGroup(g.ID) || g.ID == "ai"),
+			NoAdd:           googleProfileGroup(g, profileSettings) || profileSettings && g.ID == "ai"}
 		snap, err := envfile.ReadFile(g.File)
 		if err != nil {
 			display.Error = err.Error()
@@ -182,7 +188,7 @@ func (h *Handler) renderEnv(w http.ResponseWriter, r *http.Request, code int, me
 
 var profileSettingKeys = map[string][]string{
 	"text_generator": {"TEXT_GEN_MODEL"},
-	"pin_generator":  {"FAL_KEY", "PIN_OPENAI_MODEL", "PIN_OPENAI_SIZE"},
+	"pin_generator":  {"FAL_KEY", "PIN_IMAGE_SIZE"},
 	"uniqualizer":    {"UNIQ_MODEL", "UNIQ_MIN_SOURCE_ROW"},
 	"publisher":      {"PUBLISHER_MAX_PARALLEL", "PUBLISHER_PINS_PER_ACCOUNT_PER_RUN", "AUDIENCE_TZ_OFFSET_HOURS"},
 	"warmer":         {"WARMER_MAX_PARALLEL", "WARMER_SESSION_DURATION_MIN", "WARMER_SESSIONS_PER_DAY", "WARMER_WARMUP_DAYS", "WARMER_MAX_FOLLOWS_TOTAL"},
@@ -191,7 +197,7 @@ var profileSettingKeys = map[string][]string{
 
 func isProfileSettingsGroup(id string) bool {
 	_, ok := profileSettingKeys[id]
-	return ok
+	return ok || id == "pin_generator"
 }
 
 func visibleEnvKey(group, key string, profileSettings bool) bool {
@@ -207,6 +213,46 @@ func visibleEnvKey(group, key string, profileSettings bool) bool {
 	return true
 }
 
+func googleCredentialPathKey(key string) bool {
+	return key == "GOOGLE_SERVICE_ACCOUNT_PATH" || key == "GOOGLE_SA_FILE" || key == "GOOGLE_OAUTH_TOKEN_PATH"
+}
+
+func googleProfileGroup(g envfile.Group, profileSettings bool) bool {
+	return g.ID == "google" && profileSettings
+}
+
+func aiFieldSection(key string) string {
+	switch key {
+	case "OPENROUTER_API_KEY", "PIN_FAL_MODEL", "CONSULTANT_OPENROUTER_MODEL":
+		return "OpenRouter (Fal)"
+	case "OPENAI_API_KEY", "PIN_OPENAI_MODEL", "CONSULTANT_OPENAI_MODEL":
+		return "OpenAI"
+	default:
+		return "Shared AI settings"
+	}
+}
+
+func profileDefault(group, key string) string {
+	switch group {
+	case "pin_generator":
+		if key == "PIN_IMAGE_SIZE" {
+			return "1024x1824"
+		}
+	case "ai":
+		switch key {
+		case "PIN_FAL_MODEL":
+			return "fal-ai/gpt-image-2/edit"
+		case "PIN_OPENAI_MODEL":
+			return "gpt-image-2"
+		case "CONSULTANT_OPENROUTER_MODEL":
+			return "openrouter/free"
+		case "CONSULTANT_OPENAI_MODEL":
+			return "gpt-6.1-terra"
+		}
+	}
+	return ""
+}
+
 func makeEnvRows(g envfile.Group, values map[string]string, filter string, profileSettings bool) []envRow {
 	examples := envfile.ExampleFields(g.Example)
 	keys := make([]string, 0, len(examples)+len(values))
@@ -218,24 +264,87 @@ func makeEnvRows(g envfile.Group, values map[string]string, filter string, profi
 	}
 	if profileSettings {
 		keys = append(keys, profileSettingKeys[g.ID]...)
+		if g.ID == "ai" {
+			keys = append(keys, "LLM_PROVIDER", "OPENROUTER_API_KEY", "PIN_FAL_MODEL", "CONSULTANT_OPENROUTER_MODEL",
+				"OPENAI_API_KEY", "PIN_OPENAI_MODEL", "CONSULTANT_OPENAI_MODEL")
+		}
 	}
 	slices.Sort(keys)
 	keys = slices.Compact(keys)
 	rows := make([]envRow, 0, len(keys))
 	for _, key := range keys {
-		if !visibleEnvKey(g.ID, key, profileSettings) {
+		if !visibleEnvKey(g.ID, key, profileSettings) || googleProfileGroup(g, profileSettings) && key == "GOOGLE_SERVICE_ACCOUNT_PATH" {
 			continue
 		}
 		if !strings.Contains(strings.ToLower(key+" "+examples[key]), strings.ToLower(filter)) {
 			continue
 		}
 		value, exists := values[key]
-		_, file := g.FileAsset(key, value)
+		asset, file := g.FileAsset(key, value)
 		secret := g.Secret(key)
+		label, fileLabel := key, ""
+		defaultValue := ""
+		if profileSettings && (!exists || value == "") {
+			defaultValue = profileDefault(g.ID, key)
+		}
+		effectiveDefault := defaultValue != ""
+		pathOnly := googleProfileGroup(g, profileSettings) && googleCredentialPathKey(key)
+		if googleProfileGroup(g, profileSettings) {
+			switch key {
+			case "GOOGLE_SA_FILE":
+				label, fileLabel = "Google Service Account", "Edit Google Service Account"
+			case "GOOGLE_OAUTH_TOKEN_PATH":
+				label, fileLabel = "Google OAuth Token", "Edit Google OAuth Token"
+			}
+			if pathOnly {
+				secret = true
+				if file {
+					value = asset.Path
+				}
+			}
+		}
 		if secret {
 			value = ""
 		}
-		rows = append(rows, envRow{Key: key, Value: value, Description: examples[key], Secret: secret, Exists: exists, File: file, Choices: g.Choices[key]})
+		description := examples[key]
+		if profileSettings && g.ID == "pin_generator" && key == "PIN_IMAGE_SIZE" && description == "" {
+			description = "Image output size shared by Fal and OpenAI. Effective default: 1024x1824."
+		}
+		if profileSettings && g.ID == "ai" && key == "PIN_FAL_MODEL" && description == "" {
+			description = "Fal endpoint for Pinterest pin image generation."
+		}
+		if profileSettings && g.ID == "ai" && key == "PIN_FAL_MODEL" {
+			label = "Fal model for Pinterest pins"
+			if !strings.Contains(strings.ToLower(description), "fal endpoint") {
+				description = strings.TrimSpace(description + " Fal endpoint for Pinterest pin image generation.")
+			}
+		}
+		if pathOnly {
+			description = ""
+		}
+		section := ""
+		if profileSettings && g.ID == "ai" {
+			section = aiFieldSection(key)
+		}
+		rows = append(rows, envRow{Key: key, Label: label, Value: value, DefaultValue: defaultValue, Description: description, FileLabel: fileLabel, Section: section,
+			Secret: secret, Exists: exists, File: file, PathOnly: pathOnly, EffectiveDefault: effectiveDefault, Choices: g.Choices[key]})
+	}
+	if profileSettings && g.ID == "ai" {
+		sectionOrder := map[string]int{"Shared AI settings": 0, "OpenRouter (Fal)": 1, "OpenAI": 2}
+		slices.SortStableFunc(rows, func(a, b envRow) int {
+			if sectionOrder[a.Section] != sectionOrder[b.Section] {
+				return sectionOrder[a.Section] - sectionOrder[b.Section]
+			}
+			return strings.Compare(a.Key, b.Key)
+		})
+		previous := ""
+		for i := range rows {
+			if rows[i].Section == previous {
+				rows[i].Section = ""
+				continue
+			}
+			previous = rows[i].Section
+		}
 	}
 	return rows
 }
@@ -250,10 +359,14 @@ func (h *Handler) envSave(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
 	}
-	profileGroup, profileSettings := h.Env.Group("text_generator")
-	profileSettings = profileSettings && profileGroup.ProfileRoot != ""
-	if !visibleEnvKey(group.ID, r.PostForm.Get("key"), profileSettings) {
+	profileSettings := h.profileSettingsEnabled()
+	key := r.PostForm.Get("key")
+	if !visibleEnvKey(group.ID, key, profileSettings) || googleProfileGroup(group, profileSettings) && key == "GOOGLE_SERVICE_ACCOUNT_PATH" {
 		http.Error(w, "Setting is managed automatically or by a content profile", http.StatusBadRequest)
+		return
+	}
+	if googleProfileGroup(group, profileSettings) && googleCredentialPathKey(key) {
+		http.Error(w, "File paths are managed by the file editor", http.StatusBadRequest)
 		return
 	}
 	action := r.PostForm.Get("action")
@@ -261,7 +374,7 @@ func (h *Handler) envSave(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Unknown action", http.StatusBadRequest)
 		return
 	}
-	if err := h.Env.Save(group.ID, r.PostForm.Get("version"), r.PostForm.Get("key"),
+	if err := h.Env.Save(group.ID, r.PostForm.Get("version"), key,
 		r.PostForm.Get("value"), action == "delete"); err != nil {
 		status := http.StatusBadRequest
 		if errors.Is(err, envfile.ErrVersion) {

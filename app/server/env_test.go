@@ -107,7 +107,8 @@ func TestProfileSettingsPageAndSave(t *testing.T) {
 	groups := []envfile.Group{}
 	contents := map[string]string{
 		"text_generator": "TEXT_GEN_MODEL=old\nTEXT_GEN_SHEET_ID=legacy\n",
-		"pin_generator":  "PIN_OPENAI_MODEL=pin\nPIN_PROMPT_PATH=legacy\n",
+		"pin_generator":  "FAL_KEY=fal-secret\nPIN_IMAGE_SIZE=\nPIN_OPENAI_MODEL=legacy\nPIN_OPENAI_SIZE=legacy\nPIN_PROMPT_PATH=legacy\n",
+		"ai":             "LLM_PROVIDER=openrouter\nPIN_FAL_MODEL=fal\nCONSULTANT_OPENROUTER_MODEL=free\nPIN_OPENAI_MODEL=openai\nCONSULTANT_OPENAI_MODEL=gpt-6.1-terra\n",
 		"uniqualizer":    "UNIQ_MODEL=uniq\nUNIQ_NICHE_PROFILE=legacy\n",
 		"publisher":      "PUBLISHER_MAX_PARALLEL=1\nPUBLISHER_CONFIG_PATH=legacy\n",
 		"warmer":         "WARMER_MAX_PARALLEL=1\nWARMER_CONFIG_PATH=legacy\n",
@@ -115,7 +116,7 @@ func TestProfileSettingsPageAndSave(t *testing.T) {
 		"telegram":       "BOT_TOKEN=secret\nPINPROFIT_TELEGRAM_TOPICS=legacy\n",
 		"other":          "OTHER_SETTING=present\n",
 	}
-	for _, id := range []string{"text_generator", "pin_generator", "uniqualizer", "publisher", "warmer", "analytics", "telegram", "other"} {
+	for _, id := range []string{"text_generator", "pin_generator", "ai", "uniqualizer", "publisher", "warmer", "analytics", "telegram", "other"} {
 		file := filepath.Join(dir, id+".env")
 		require.NoError(t, os.WriteFile(file, []byte(contents[id]), 0600))
 		g := envfile.Group{ID: id, Label: id, File: file, Services: []string{id}}
@@ -130,7 +131,7 @@ func TestProfileSettingsPageAndSave(t *testing.T) {
 	pass, err := bcrypt.GenerateFromPassword([]byte("fixture-pass"), bcrypt.MinCost)
 	require.NoError(t, err)
 	authFile := filepath.Join(dir, "auth.yml")
-	require.NoError(t, os.WriteFile(authFile, []byte("users:\n  - name: editor\n    password: '"+string(pass)+"'\n    permissions:\n      - prefix: 'env/demo/text_generator'\n        access: rw\n      - prefix: 'env/demo/pin_generator'\n        access: rw\n      - prefix: 'env/demo/uniqualizer'\n        access: rw\n      - prefix: 'env/demo/publisher'\n        access: rw\n      - prefix: 'env/demo/warmer'\n        access: rw\n      - prefix: 'env/demo/analytics'\n        access: rw\n      - prefix: 'env/demo/telegram'\n        access: rw\n      - prefix: 'env/demo/other'\n        access: rw\n  - name: viewer\n    password: '"+string(pass)+"'\n    permissions:\n      - prefix: 'env/demo/text_generator'\n        access: r\n"), 0600))
+	require.NoError(t, os.WriteFile(authFile, []byte("users:\n  - name: editor\n    password: '"+string(pass)+"'\n    permissions:\n      - prefix: 'env/demo/text_generator'\n        access: rw\n      - prefix: 'env/demo/pin_generator'\n        access: rw\n      - prefix: 'env/demo/ai'\n        access: rw\n      - prefix: 'env/demo/uniqualizer'\n        access: rw\n      - prefix: 'env/demo/publisher'\n        access: rw\n      - prefix: 'env/demo/warmer'\n        access: rw\n      - prefix: 'env/demo/analytics'\n        access: rw\n      - prefix: 'env/demo/telegram'\n        access: rw\n      - prefix: 'env/demo/other'\n        access: rw\n  - name: viewer\n    password: '"+string(pass)+"'\n    permissions:\n      - prefix: 'env/demo/text_generator'\n        access: r\n"), 0600))
 	db, err := store.New(filepath.Join(dir, "sessions.sqlite3"))
 	require.NoError(t, err)
 	defer db.Close()
@@ -171,10 +172,10 @@ func TestProfileSettingsPageAndSave(t *testing.T) {
 	viewerPage := request(http.MethodGet, "/", nil, viewerLogin.Result().Cookies()[0]).Body.String()
 	require.Equal(t, 1, strings.Count(viewerPage, `<section id="content-profiles">`))
 	require.NotContains(t, viewerPage, "Управление контентными профилями")
-	for _, want := range []string{"TEXT_GEN_MODEL", "PIN_OPENAI_MODEL", "UNIQ_MODEL", "OTHER_SETTING", "PUBLISHER_MAX_PARALLEL", "PUBLISHER_PINS_PER_ACCOUNT_PER_RUN", "AUDIENCE_TZ_OFFSET_HOURS", "WARMER_MAX_PARALLEL", "WARMER_SESSION_DURATION_MIN", "WARMER_SESSIONS_PER_DAY", "WARMER_WARMUP_DAYS", "WARMER_MAX_FOLLOWS_TOTAL", "ANALYTICS_STATS_SHEET_ID", "ANALYTICS_STATS_SHEET_NAME", "Управление контентными профилями", "/web/env/profiles/text_generator", "Лист1"} {
+	for _, want := range []string{"TEXT_GEN_MODEL", "FAL_KEY", "PIN_IMAGE_SIZE", "PIN_FAL_MODEL", "PIN_OPENAI_MODEL", "CONSULTANT_OPENROUTER_MODEL", "CONSULTANT_OPENAI_MODEL", "UNIQ_MODEL", "OTHER_SETTING", "PUBLISHER_MAX_PARALLEL", "PUBLISHER_PINS_PER_ACCOUNT_PER_RUN", "AUDIENCE_TZ_OFFSET_HOURS", "WARMER_MAX_PARALLEL", "WARMER_SESSION_DURATION_MIN", "WARMER_SESSIONS_PER_DAY", "WARMER_WARMUP_DAYS", "WARMER_MAX_FOLLOWS_TOTAL", "ANALYTICS_STATS_SHEET_ID", "ANALYTICS_STATS_SHEET_NAME", "Управление контентными профилями", "/web/env/profiles/text_generator", "Лист1"} {
 		require.Contains(t, html, want)
 	}
-	for _, hidden := range []string{"TEXT_GEN_SHEET_ID", "PIN_PROMPT_PATH", "UNIQ_NICHE_PROFILE", "PINPROFIT_TELEGRAM_TOPICS", "PUBLISHER_CONFIG_PATH", "WARMER_CONFIG_PATH", "ANALYTICS_TOKEN_PATH"} {
+	for _, hidden := range []string{"TEXT_GEN_SHEET_ID", "PIN_OPENAI_SIZE", "PIN_PROMPT_PATH", "UNIQ_NICHE_PROFILE", "PINPROFIT_TELEGRAM_TOPICS", "PUBLISHER_CONFIG_PATH", "WARMER_CONFIG_PATH", "ANALYTICS_TOKEN_PATH"} {
 		require.NotContains(t, html, hidden)
 	}
 	require.Equal(t, 2, strings.Count(html, "Add variable"))
@@ -189,7 +190,8 @@ func TestProfileSettingsPageAndSave(t *testing.T) {
 	require.Contains(t, string(saved), "TEXT_GEN_SHEET_ID=legacy")
 	require.Contains(t, string(saved), `TEXT_GEN_MODEL="new"`)
 	for _, tc := range []struct{ group, key string }{
-		{"text_generator", "TEXT_GEN_SHEET_ID"}, {"pin_generator", "PIN_PROMPT_PATH"},
+		{"text_generator", "TEXT_GEN_SHEET_ID"}, {"pin_generator", "PIN_OPENAI_SIZE"},
+		{"pin_generator", "PIN_PROMPT_PATH"},
 		{"uniqualizer", "UNIQ_NICHE_PROFILE"}, {"publisher", "PUBLISHER_CONFIG_PATH"},
 		{"warmer", "WARMER_CONFIG_PATH"}, {"analytics", "ANALYTICS_TOKEN_PATH"},
 		{"telegram", "PINPROFIT_TELEGRAM_TOPICS"},
@@ -201,7 +203,7 @@ func TestProfileSettingsPageAndSave(t *testing.T) {
 		require.NotContains(t, filtered.Body.String(), `name="key" value="`+tc.key+`"`)
 	}
 	for _, tc := range []struct{ group, key string }{
-		{"pin_generator", "PIN_OPENAI_MODEL"}, {"uniqualizer", "UNIQ_MODEL"},
+		{"ai", "PIN_OPENAI_MODEL"}, {"pin_generator", "PIN_IMAGE_SIZE"}, {"uniqualizer", "UNIQ_MODEL"},
 		{"publisher", "PUBLISHER_MAX_PARALLEL"}, {"warmer", "WARMER_MAX_PARALLEL"},
 		{"analytics", "ANALYTICS_STATS_SHEET_ID"},
 	} {
