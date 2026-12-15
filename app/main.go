@@ -99,6 +99,9 @@ func main() {
 		envfile.RunPrivileged(os.Stdin, os.Stdout)
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "profile-helper" {
+		os.Exit(runProfileHelper(os.Args[2:], os.Stdin, os.Stdout))
+	}
 
 	if os.Getenv("GO_FLAGS_COMPLETION") == "" {
 		fmt.Printf("stash %s\n", revision)

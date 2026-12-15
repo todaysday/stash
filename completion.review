@@ -11,3 +11,7 @@ Stash review fixes reuse the shared environment upload parser and validate store
 ## Managed file Apply — 2026-12-15
 
 This supersedes the deferred Google asset refresh note above. File changes in groups configured for recreation enter the existing pending state; one global Apply recreates mapped running services. Rollback restores env only and leaves file contents current. Offline `go test ./app/envfile ./app/server/web` and PinProfit `deploy/compose/check-model.sh` passed. Live privileged helper, actual service recreation and persistence across a host restart remain unverified; see `openspec/TODO.md`.
+
+## PinProfit profile operation socket — 2026-12-15
+
+Added an `Accept=yes` Unix socket restricted to `pinprofit-controller`, fixed Stash binary/manifest/group arguments for PinProfit demo, writable profile and shared lock paths, a 40-second connection deadline, a 42 MiB request bound covering maximum supported profile payloads, and deployment documentation. `go test ./app ./app/envfile` and `go test -race ./app ./app/envfile` passed; coverage includes profile reservation, creation, receipt recovery, helper input bounds, and the reservation/manual-create race. Full `go test ./...` exposed a stale `app/server/env_test.go` expectation and stalled while `app/store` started its PostgreSQL Testcontainers fixture; follow-up is recorded in `openspec/TODO.md`. Live socket and host permissions were not exercised. CW-08 remains incomplete until controller recovery integration and live acceptance are complete; see `openspec/TODO.md`.

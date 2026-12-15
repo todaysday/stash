@@ -1,0 +1,14 @@
+[Unit]
+Description=Restricted Stash profile operation socket
+
+[Socket]
+ListenStream=/run/stash/profile.sock
+SocketUser=root
+SocketGroup=pinprofit-controller
+SocketMode=0660
+Accept=yes
+Service=stash-profile@.service
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

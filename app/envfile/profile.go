@@ -2,6 +2,7 @@ package envfile
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -141,15 +142,15 @@ func handleProfile(m Manifest, caller int, req ProfileRequest) ApplyResult {
 		return ApplyResult{Message: "Invalid profile ID"}
 	}
 	if req.Action == "create" {
-		if _, err := root.Lstat(req.ID); err == nil {
-			return ApplyResult{Message: "Cannot create profile; it may exist or be partially created"}
-		} else if !os.IsNotExist(err) {
-			return ApplyResult{Message: "Cannot verify profile directory"}
+		unlock, err := Lock(m.Lock)
+		if err != nil {
+			return ApplyResult{Message: "Installation is busy"}
 		}
+		defer unlock()
 		if req.attempted != nil {
 			*req.attempted = true
 		}
-		if err := createProfile(root, req.ID, 0, gid); err != nil {
+		if err := createProfileIfUnreserved(root, req.ID, 0, gid); err != nil {
 			return ApplyResult{Message: "Cannot create profile; it may exist or be partially created"}
 		}
 		return ApplyResult{OK: true, Profile: &ProfileResult{}}
@@ -163,6 +164,21 @@ func handleProfile(m Manifest, caller int, req ProfileRequest) ApplyResult {
 		return ApplyResult{Message: err.Error()}
 	}
 	return ApplyResult{OK: true, Profile: &ProfileResult{Asset: &snap}}
+}
+
+// createProfileIfUnreserved is called while holding Manifest.Lock, shared with ProfileOperation.
+func createProfileIfUnreserved(root *os.Root, id string, uid, gid int) error {
+	if _, err := root.Lstat(filepath.Join(".stash-profile-operations", id+".json")); err == nil {
+		return errors.New("profile ID is reserved")
+	} else if !os.IsNotExist(err) {
+		return errors.New("cannot verify profile reservation")
+	}
+	if _, err := root.Lstat(id); err == nil {
+		return errors.New("profile already exists")
+	} else if !os.IsNotExist(err) {
+		return errors.New("cannot verify profile directory")
+	}
+	return createProfile(root, id, uid, gid)
 }
 
 func createProfile(root *os.Root, id string, uid, gid int) error {

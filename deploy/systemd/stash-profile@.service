@@ -1,0 +1,19 @@
+[Unit]
+Description=Stash profile operation for controller socket connection
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+ExecStart=/usr/local/bin/stash-env profile-helper --manifest /etc/pinprofit/demo/env-manager.json --group text_generator
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+TimeoutStartSec=40s
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/etc/pinprofit/demo/content_profiles /run/pinprofit-env
+RestrictAddressFamilies=AF_UNIX
