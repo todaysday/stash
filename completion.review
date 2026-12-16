@@ -1,5 +1,9 @@
 # Completion review
 
+## Secret status wording — 2026-12-16
+
+Secret summaries use English “Set · Hidden” and “Unset”. Code Simplifier reviewed the change; no further simplification needed. Focused Go tests passed. Live acceptance remains in openspec/TODO.md.
+
 ## Secret field status — 2026-12-16
 
 Secret summaries distinguish populated values from missing, empty, or whitespace-only values without rendering the value. File-path editors retain their separate status. Code Simplifier reviewed and clarified the template; focused Go tests cover rendered values, FAL_KEY, and path-only editors. Live acceptance remains in openspec/TODO.md.

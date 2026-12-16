@@ -1,6 +1,6 @@
 # Follow-up
 
-- [ ] After deploying secret field status, verify populated and empty secret summaries with an authorized account; check file-path editors still describe paths without implying file contents.
+- [ ] After deploying secret field status, verify “Set · Hidden” and “Unset” summaries with an authorized account; check file-path editors still describe paths without implying file contents.
 
 - [ ] After deploying the Fal key placement, verify with authorized accounts that FAL_KEY appears beside PIN_FAL_MODEL, remains masked, saves to pin_generator, and respects mixed group permissions and Apply.
 

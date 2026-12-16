@@ -110,10 +110,10 @@ func TestSecretSummaryReportsNonemptyValueWithoutDisclosure(t *testing.T) {
 		name, value, want string
 		exists            bool
 	}{
-		{"populated", "synthetic-secret-value", "Заполнено · скрыто", true},
-		{"empty", "", "Не заполнено", true},
-		{"whitespace", "  \t ", "Не заполнено", true},
-		{"missing", "", "Не заполнено", false},
+		{"populated", "synthetic-secret-value", "Set · Hidden", true},
+		{"empty", "", "Unset", true},
+		{"whitespace", "  \t ", "Unset", true},
+		{"missing", "", "Unset", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			group := envfile.Group{ID: "foxprofile", Secrets: []string{"FOXPROFILE_SERVICE_TOKEN"}}
