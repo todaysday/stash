@@ -1,5 +1,9 @@
 # Completion review
 
+## Telegram scheduling timezone — 2026-12-16
+
+Added `PINPROFIT_TELEGRAM_TIMEZONE` to the Telegram section even when current env and example files omit it. Dropdown offers GMT-12 through GMT+14 including GMT+0, defaults unsaved/missing values to GMT+8, and server rejects values outside choices. Save persists the env setting. Code Simplifier reviewed the implementation and tests; generation and validation share the same choices, with no further behavior-preserving simplification identified. `go test ./app/server/web ./app/server ./app/envfile` and `git diff --check` passed. Live Stash and PinProfit scheduler acceptance is tracked in `openspec/TODO.md`.
+
 ## Managed file paths and status — 2026-12-16
 
 File editors now expose editable paths and report content status from the privileged helper for authorized writers. Google paths are constrained to distinct JSON files inside the configured root and feed Compose bind sources. Review fixed empty-path status, protected secret values that resemble filenames, checked default-path collisions, and confirmed saved Google paths. Code Simplifier reviewed the touched implementation; no further behavior-preserving simplification identified. Focused Go tests and diff checks are recorded below; deployment and live helper acceptance remain open in openspec/TODO.md.

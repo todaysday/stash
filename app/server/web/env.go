@@ -9,6 +9,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/go-pkgz/routegroup"
@@ -351,6 +352,9 @@ func makeEnvRows(g envfile.Group, values map[string]string, filter string, profi
 	for key := range values {
 		keys = append(keys, key)
 	}
+	if g.ID == "telegram" {
+		keys = append(keys, "PINPROFIT_TELEGRAM_TIMEZONE")
+	}
 	if profileSettings {
 		keys = append(keys, profileSettingKeys[g.ID]...)
 		if g.ID == "google" {
@@ -376,6 +380,13 @@ func makeEnvRows(g envfile.Group, values map[string]string, filter string, profi
 			continue
 		}
 		value, exists := values[key]
+		choices := g.Choices[key]
+		if g.ID == "telegram" && key == "PINPROFIT_TELEGRAM_TIMEZONE" {
+			choices = telegramTimezoneChoices()
+			if !exists || value == "" {
+				value = "GMT+8"
+			}
+		}
 		asset, file := g.FileAsset(key, value)
 		secret := g.Secret(key) || profileSettings && g.ID == "pin_generator" && key == "FAL_KEY"
 		// A secret that merely resembles a filename is not a file reference.
@@ -409,6 +420,9 @@ func makeEnvRows(g envfile.Group, values map[string]string, filter string, profi
 			value = ""
 		}
 		description := examples[key]
+		if g.ID == "telegram" && key == "PINPROFIT_TELEGRAM_TIMEZONE" {
+			description = "Timezone for Telegram publishing schedule. Default: GMT+8."
+		}
 		if profileSettings && g.ID == "pin_generator" && key == "PIN_IMAGE_SIZE" && description == "" {
 			description = "Image output size shared by Fal and OpenAI. Effective default: 1024x1824."
 		}
@@ -433,7 +447,7 @@ func makeEnvRows(g envfile.Group, values map[string]string, filter string, profi
 			section = aiFieldSection(key)
 		}
 		rows = append(rows, envRow{Key: key, Label: label, Value: value, DefaultValue: defaultValue, Description: description, FileLabel: fileLabel, Section: section,
-			Secret: secret, SecretFilled: secretFilled, Exists: exists, File: file, FileUpload: file && asset.Upload(), PathOnly: pathOnly, EffectiveDefault: effectiveDefault, Choices: g.Choices[key]})
+			Secret: secret, SecretFilled: secretFilled, Exists: exists, File: file, FileUpload: file && asset.Upload(), PathOnly: pathOnly, EffectiveDefault: effectiveDefault, Choices: choices})
 	}
 	if profileSettings && g.ID == "ai" {
 		sectionOrder := map[string]int{"Shared AI settings": 0, "OpenRouter (Fal)": 1, "OpenRouter": 2, "OpenAI": 3}
@@ -469,6 +483,10 @@ func (h *Handler) envSave(w http.ResponseWriter, r *http.Request) {
 	key := r.PostForm.Get("key")
 	if !visibleEnvKey(group.ID, key, profileSettings) || googleProfileGroup(group, profileSettings) && key == "GOOGLE_SERVICE_ACCOUNT_PATH" {
 		http.Error(w, "Setting is managed automatically or by a content profile", http.StatusBadRequest)
+		return
+	}
+	if group.ID == "telegram" && key == "PINPROFIT_TELEGRAM_TIMEZONE" && r.PostForm.Get("action") == "save" && !slices.Contains(telegramTimezoneChoices(), r.PostForm.Get("value")) {
+		http.Error(w, "Invalid Telegram timezone", http.StatusBadRequest)
 		return
 	}
 	action := r.PostForm.Get("action")
@@ -525,6 +543,21 @@ func (h *Handler) envSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, h.url("/"), http.StatusSeeOther)
+}
+
+func telegramTimezoneChoices() []string {
+	choices := make([]string, 0, 27)
+	for offset := -12; offset <= 14; offset++ {
+		choices = append(choices, "GMT"+signedOffset(offset))
+	}
+	return choices
+}
+
+func signedOffset(offset int) string {
+	if offset >= 0 {
+		return "+" + strconv.Itoa(offset)
+	}
+	return strconv.Itoa(offset)
 }
 
 func (h *Handler) envApply(w http.ResponseWriter, r *http.Request) {

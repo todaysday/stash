@@ -55,6 +55,48 @@ func TestProfileKeyFilterDoesNotAffectOtherWorkspaces(t *testing.T) {
 	require.True(t, visibleEnvKey("other", "LEGACY_PATH", true))
 }
 
+func TestTelegramTimezoneDropdownAndValidation(t *testing.T) {
+	group := envfile.Group{ID: "telegram", Label: "Telegram"}
+	rows := makeEnvRows(group, nil, "", false)
+	require.Len(t, rows, 1)
+	row := rows[0]
+	require.Equal(t, "PINPROFIT_TELEGRAM_TIMEZONE", row.Key)
+	require.Equal(t, "GMT+8", row.Value)
+	require.Equal(t, 27, len(row.Choices))
+	require.Equal(t, "GMT-12", row.Choices[0])
+	require.Equal(t, "GMT+0", row.Choices[12])
+	require.Equal(t, "GMT+14", row.Choices[26])
+
+	dir := t.TempDir()
+	state := filepath.Join(dir, "state")
+	envPath := filepath.Join(dir, "telegram.env")
+	contents := []byte("BOT_TOKEN=secret\n")
+	require.NoError(t, os.WriteFile(envPath, contents, 0600))
+	workspace, err := envfile.NewWorkspace(envfile.Manifest{ID: "demo", Lock: filepath.Join(state, "operations.lock"), Groups: []envfile.Group{{ID: "telegram", Label: "Telegram", File: envPath}}}, state)
+	require.NoError(t, err)
+	auth := &mocks.AuthProviderMock{GetSessionUserFunc: func(context.Context, string) (string, bool) { return "editor", true }, CheckUserPermissionFunc: func(string, string, bool) bool { return true }}
+	h := &Handler{Deps: Deps{Env: workspace, Auth: auth}}
+	h.envCSRF[0] = 1
+	post := func(value string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/web/env/save", http.NoBody)
+		req.AddCookie(&http.Cookie{Name: cookie.SessionCookieNames[0], Value: "editor-session"})
+		form := url.Values{"group": {"telegram"}, "key": {"PINPROFIT_TELEGRAM_TIMEZONE"}, "value": {value}, "version": {envfile.Digest(contents)}, "action": {"save"}, "csrf": {h.envToken(req)}}
+		req = httptest.NewRequest(http.MethodPost, "/web/env/save", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.AddCookie(&http.Cookie{Name: cookie.SessionCookieNames[0], Value: "editor-session"})
+		response := httptest.NewRecorder()
+		h.envSave(response, req)
+		return response
+	}
+	require.Equal(t, http.StatusBadRequest, post("GMT+15").Code)
+	require.Equal(t, http.StatusSeeOther, post("GMT+0").Code)
+	saved, err := os.ReadFile(envPath)
+	require.NoError(t, err)
+	parsed, err := envfile.Parse(saved)
+	require.NoError(t, err)
+	require.Equal(t, "GMT+0", parsed.Values["PINPROFIT_TELEGRAM_TIMEZONE"])
+}
+
 func TestGoogleCredentialEditorsAndPathFiltering(t *testing.T) {
 	dir := t.TempDir()
 	group := envfile.Group{ID: "google", Label: "Google", FileRoot: dir, FilePrefix: "/app"}

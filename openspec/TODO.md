@@ -1,5 +1,7 @@
 # Follow-up
 
+- [ ] After deploying the timezone editor with PinProfit's scheduler, verify an authenticated Stash user can save each GMT offset, the selected offset persists after reload, and PinProfit schedules against it. Offline UI and save tests do not verify live deployment or scheduler behavior.
+
 - [ ] Deploy matching Stash and PinProfit changes together, then verify authenticated file-path saves, hidden content statuses, helper access to root-owned Google directories, Compose bind mounts, recreation, and stale-version handling on a prepared host. Offline tests do not verify installed helper permissions or live service behavior.
 
 - [ ] After deploying secret field status, verify “Set · Hidden” and “Unset” summaries with an authorized account; check file-path editors still describe paths without implying file contents.
