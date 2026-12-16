@@ -81,3 +81,7 @@ Profile-enabled workspaces hide `PINTEREST_UI_LANG` from every group, including 
 ## OpenAI generation settings — 2026-12-16
 
 Code Simplifier reviewed the new settings, validation, Apply signal and tests; simplified choice membership without changing behavior. Shared AI now exposes and validates OpenAI generation settings, preserves existing secrets and publishes a successful Apply generation for batch workers. Focused Go tests and Linux amd64 build passed. Full Go race suite passed on Voyar using an isolated network and temporary localhost PostgreSQL binding. Installed service permissions, authenticated Save/Apply and worker recovery remain unverified; see `openspec/TODO.md`.
+
+## Apply signal failure status — 2026-12-16
+
+Apply now records history after signal publishing and retry-state handling, so returned result and persistent history report the same final outcome. Added success and signal-publication failure tests covering message/applied/deferred consistency and retry persistence. Code Simplifier reviewed the changed control flow and test seam; no further behavior-preserving simplification identified. `go test ./app/envfile` passed locally. Linux amd64 build and full `go test -race ./...` passed on Voyar using an isolated temporary PostgreSQL helper. Production signal permissions, worker recovery and authenticated Apply acceptance remain deferred; see `openspec/TODO.md`.

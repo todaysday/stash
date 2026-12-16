@@ -107,7 +107,7 @@ func (w *Workspace) Apply(ctx context.Context, rollback bool, confirmed map[stri
 	if err != nil {
 		return ApplyResult{}, errors.New("cannot read applied baseline")
 	}
-	result := runHelper(ctx, request)
+	result := applyHelper(ctx, request)
 	if result.OK {
 		if err := w.finishApply(old, snapshots); err != nil {
 			result.OK = false
@@ -120,9 +120,6 @@ func (w *Workspace) Apply(ctx context.Context, rollback bool, confirmed map[stri
 			result.Message = "Containers updated, but pending status could not be cleared"
 		}
 	}
-	if err := w.record(Status{Message: result.Message, Applied: result.Applied, Deferred: result.Deferred}); err != nil {
-		return result, errors.New("cannot record apply status")
-	}
 	if result.OK && w.ApplySignalDir != "" {
 		if err := publishApplySignal(w.ApplySignalDir); err != nil {
 			result.OK = false
@@ -131,11 +128,15 @@ func (w *Workspace) Apply(ctx context.Context, rollback bool, confirmed map[stri
 			if marshalErr != nil || w.saveState("retry.json", data) != nil {
 				result.Message += "; pending retry could not be recorded"
 			}
-			return result, nil
 		}
+	}
+	if err := w.record(Status{Message: result.Message, Applied: result.Applied, Deferred: result.Deferred}); err != nil {
+		return result, errors.New("cannot record apply status")
 	}
 	return result, nil
 }
+
+var applyHelper = runHelper
 
 func publishApplySignal(dir string) error {
 	generation, err := uuid.NewRandom()
