@@ -399,6 +399,16 @@ func stageInputs(dir string, uid int, m Manifest, p ApplyPolicy, req ApplyReques
 			return nil, nil, errors.New("cannot stage env input")
 		}
 		env = append(env, variable+"="+staged)
+		if variable == "PINPROFIT_GOOGLE_ENV" && g.FileRoot != "" && g.FilePrefix == "/app" {
+			googleEnv, err := googleComposeInputs(g, snap.Doc.Values, func(asset Asset) error {
+				_, err := editAsset(g.FileRoot, asset, AssetRequest{})
+				return err
+			})
+			if err != nil {
+				return nil, nil, err
+			}
+			env = append(env, googleEnv...)
+		}
 		if slices.Contains(req.Groups, g.ID) {
 			accepted[g.ID] = true
 			for _, s := range g.Services {
@@ -415,6 +425,29 @@ func stageInputs(dir string, uid int, m Manifest, p ApplyPolicy, req ApplyReques
 	}
 	slices.Sort(services)
 	return env, services, nil
+}
+
+func googleComposeInputs(g Group, values map[string]string, validate func(Asset) error) ([]string, error) {
+	assets, err := g.googleAssets(values)
+	if err != nil {
+		return nil, err
+	}
+	sa, oauth := assets["GOOGLE_SA_FILE"].Path, assets["GOOGLE_OAUTH_TOKEN_PATH"].Path
+	if sa == "" {
+		sa = filepath.Join(g.FileRoot, "service_account.json")
+	}
+	if oauth == "" {
+		oauth = filepath.Join(g.FileRoot, "token.json")
+	}
+	if sa == oauth {
+		return nil, errors.New("Google credential paths must be distinct")
+	}
+	for _, asset := range []Asset{{Path: sa, Format: "json"}, {Path: oauth, Format: "json"}} {
+		if err := validate(asset); err != nil {
+			return nil, err
+		}
+	}
+	return []string{"PINPROFIT_GOOGLE_SA_FILE=" + sa, "PINPROFIT_GOOGLE_OAUTH_FILE=" + oauth}, nil
 }
 
 type runner func(args ...string) (string, error)

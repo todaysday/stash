@@ -1,5 +1,7 @@
 # Follow-up
 
+- [ ] Deploy matching Stash and PinProfit changes together, then verify authenticated file-path saves, hidden content statuses, helper access to root-owned Google directories, Compose bind mounts, recreation, and stale-version handling on a prepared host. Offline tests do not verify installed helper permissions or live service behavior.
+
 - [ ] After deploying secret field status, verify “Set · Hidden” and “Unset” summaries with an authorized account; check file-path editors still describe paths without implying file contents.
 
 - [ ] After deploying the Fal key placement, verify with authorized accounts that FAL_KEY appears beside PIN_FAL_MODEL, remains masked, saves to pin_generator, and respects mixed group permissions and Apply.

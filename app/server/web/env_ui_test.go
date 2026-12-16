@@ -89,15 +89,15 @@ func TestGoogleCredentialEditorsAndPathFiltering(t *testing.T) {
 	require.NoError(t, tmpl.ExecuteTemplate(&body, "env.html", page))
 	html := body.String()
 	require.Contains(t, html, "Google Service Account")
-	require.Regexp(t, `<strong>Google Service Account</strong>\s+· Hidden`, html)
+	require.Contains(t, html, `<strong>Google Service Account</strong>`)
 	require.Contains(t, html, "Edit Google Service Account")
 	require.Contains(t, html, "Google OAuth Token")
 	require.Contains(t, html, "PINPROFIT_CONTENT_ROOT_FOLDER_ID")
-	require.NotContains(t, html, `name="key" value="GOOGLE_SA_FILE"`)
-	require.NotContains(t, html, `name="key" value="GOOGLE_OAUTH_TOKEN_PATH"`)
+	require.Contains(t, html, `name="key" value="GOOGLE_SA_FILE"`)
+	require.Contains(t, html, `name="key" value="GOOGLE_OAUTH_TOKEN_PATH"`)
 	require.NotContains(t, html, "GOOGLE_SERVICE_ACCOUNT_PATH")
-	require.NotContains(t, html, "/app/service_account.json")
-	require.NotContains(t, html, "/app/token.json")
+	require.Contains(t, html, "/app/service_account.json")
+	require.Contains(t, html, "/app/token.json")
 	require.NotContains(t, html, "Add variable")
 }
 
@@ -318,10 +318,18 @@ func TestGoogleCredentialPathMutationBlockedAndOtherSettingsSave(t *testing.T) {
 		return rec
 	}
 
-	for _, key := range []string{"GOOGLE_SA_FILE", "GOOGLE_OAUTH_TOKEN_PATH", "GOOGLE_SERVICE_ACCOUNT_PATH"} {
-		response := post(key, "/app/changed.json", envfile.Digest(googleContents))
-		require.Equal(t, http.StatusBadRequest, response.Code, key)
+	for _, key := range []string{"GOOGLE_SA_FILE", "GOOGLE_OAUTH_TOKEN_PATH"} {
+		require.Equal(t, http.StatusBadRequest, post(key, "../escape.json", envfile.Digest(googleContents)).Code)
+		require.Equal(t, http.StatusBadRequest, post(key, "", envfile.Digest(googleContents)).Code)
 	}
+	require.Equal(t, http.StatusBadRequest, post("GOOGLE_SA_FILE", "/app/token.json", envfile.Digest(googleContents)).Code)
+	require.Equal(t, http.StatusBadRequest, post("GOOGLE_SERVICE_ACCOUNT_PATH", "/app/changed.json", envfile.Digest(googleContents)).Code)
+	require.Equal(t, http.StatusSeeOther, post("GOOGLE_SA_FILE", "/app/changed.json", envfile.Digest(googleContents)).Code)
+	googleContents, err = os.ReadFile(googleEnv)
+	require.NoError(t, err)
+	googleSaved, err := envfile.Parse(googleContents)
+	require.NoError(t, err)
+	require.Equal(t, "/app/changed.json", googleSaved.Values["GOOGLE_SA_FILE"])
 	require.Equal(t, http.StatusSeeOther, post("PINPROFIT_CONTENT_ROOT_FOLDER_ID", "new-folder", envfile.Digest(googleContents)).Code)
 	after, err := os.ReadFile(googleEnv)
 	require.NoError(t, err)
@@ -430,4 +438,54 @@ func TestGoogleCredentialFileEditorsKeepGroupWriteAccess(t *testing.T) {
 	req.SetPathValue("key", "GOOGLE_SERVICE_ACCOUNT_PATH")
 	_, ok := h.editableFile(httptest.NewRecorder(), req)
 	require.False(t, ok, "redundant Google credential alias is inaccessible")
+}
+
+func TestManagedFileStatusAndSummary(t *testing.T) {
+	cases := []struct {
+		name   string
+		result envfile.ApplyResult
+		upload bool
+		want   string
+	}{
+		{"missing", envfile.ApplyResult{OK: true, Asset: &envfile.AssetSnapshot{}}, false, "Unset"},
+		{"empty", envfile.ApplyResult{OK: true, Asset: &envfile.AssetSnapshot{Exists: true}}, false, "Unset"},
+		{"whitespace", envfile.ApplyResult{OK: true, Asset: &envfile.AssetSnapshot{Exists: true, Text: " \n\t", Size: 3}}, false, "Unset"},
+		{"populated", envfile.ApplyResult{OK: true, Asset: &envfile.AssetSnapshot{Exists: true, Text: "synthetic-secret"}}, false, "Set"},
+		{"binary", envfile.ApplyResult{OK: true, Asset: &envfile.AssetSnapshot{Exists: true, Size: 5}}, true, "Set"},
+		{"failure", envfile.ApplyResult{Message: "synthetic-secret"}, false, "Unavailable"},
+	}
+	tmpl, err := template.ParseFiles("templates/env.html")
+	require.NoError(t, err)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			status := managedFileStatus(tc.result, tc.upload)
+			require.Equal(t, tc.want, status)
+			row := envRow{Key: "SECRET_FILE", Label: "SECRET_FILE", Value: "/app/secret.json", Secret: true, File: true, FileStatus: status}
+			for _, write := range []bool{true, false} {
+				var body bytes.Buffer
+				page := envPage{Groups: []envGroup{{Group: envfile.Group{ID: "test"}, Rows: []envRow{row}, Write: write}}}
+				require.NoError(t, tmpl.ExecuteTemplate(&body, "env.html", page))
+				require.NotContains(t, body.String(), "synthetic-secret")
+				if write {
+					require.Contains(t, body.String(), " · "+tc.want)
+					require.Contains(t, body.String(), `value="/app/secret.json"`)
+					if tc.want == "Set" {
+						require.Contains(t, body.String(), "Set · Hidden")
+					}
+				} else {
+					require.NotContains(t, body.String(), " · "+tc.want)
+					require.NotContains(t, body.String(), "/app/secret.json")
+				}
+			}
+		})
+	}
+}
+
+func TestSecretThatLooksLikeFileStaysMasked(t *testing.T) {
+	group := envfile.Group{ID: "test", FileRoot: t.TempDir(), Secrets: []string{"API_KEY"}}
+	rows := makeEnvRows(group, map[string]string{"API_KEY": "synthetic-secret.json"}, "", false)
+	require.Len(t, rows, 1)
+	require.False(t, rows[0].File)
+	require.Empty(t, rows[0].Value)
+	require.True(t, rows[0].SecretFilled)
 }

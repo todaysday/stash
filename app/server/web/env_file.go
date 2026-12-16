@@ -53,7 +53,7 @@ func (h *Handler) envFileOpen(w http.ResponseWriter, r *http.Request) {
 	}
 	result := h.Env.ManagedFile(r.Context(), envfile.AssetRequest{Group: r.PathValue("group"), Key: asset.Key})
 	if !result.OK || result.Asset == nil {
-		http.Error(w, result.Message, http.StatusBadRequest)
+		http.Error(w, "Managed file unavailable or could not be saved", http.StatusBadRequest)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -76,7 +76,7 @@ func (h *Handler) envFileSave(w http.ResponseWriter, r *http.Request) {
 		Group: r.PathValue("group"), Key: asset.Key, Save: true, Version: r.PostForm.Get("version"), Data: data,
 	})
 	if !result.OK {
-		http.Error(w, result.Message, http.StatusBadRequest)
+		http.Error(w, "Managed file unavailable or could not be saved", http.StatusBadRequest)
 		return
 	}
 	http.Redirect(w, r, h.url("/web/env/files/"+r.PathValue("group")+"/"+asset.Key)+"?saved=1", http.StatusSeeOther)

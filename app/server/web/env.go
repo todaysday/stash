@@ -91,9 +91,9 @@ func (h *Handler) envAuthorizedPost(w http.ResponseWriter, r *http.Request) bool
 
 type envRow struct {
 	Key, Label, Value, DefaultValue, Description, FileLabel, Section string
-	SourceGroup, SourceVersion                                       string
+	SourceGroup, SourceVersion, FileStatus                           string
 	Exists, Secret, SecretFilled, File, PathOnly, EffectiveDefault   bool
-	SourceWrite                                                      bool
+	SourceWrite, FileUpload                                          bool
 	Choices                                                          []string
 }
 
@@ -161,6 +161,22 @@ func (h *Handler) renderEnv(w http.ResponseWriter, r *http.Request, code int, me
 		} else {
 			display.Version = envfile.Digest(snap.Data)
 			display.Rows = makeEnvRows(g, snap.Doc.Values, page.Query, profileSettings)
+			if write {
+				for i := range display.Rows {
+					row := &display.Rows[i]
+					if !row.File {
+						if row.PathOnly {
+							row.FileStatus = "Unavailable"
+							if strings.TrimSpace(snap.Doc.Values[row.Key]) == "" {
+								row.FileStatus = "Unset"
+							}
+						}
+						continue
+					}
+					result := h.Env.ManagedFile(r.Context(), envfile.AssetRequest{Group: g.ID, Key: row.Key})
+					row.FileStatus = managedFileStatus(result, row.FileUpload)
+				}
+			}
 		}
 		page.Groups = append(page.Groups, display)
 		if dirty {
@@ -189,6 +205,17 @@ func (h *Handler) renderEnv(w http.ResponseWriter, r *http.Request, code int, me
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(code)
 	_ = h.tmpl.ExecuteTemplate(w, "env.html", page)
+}
+
+func managedFileStatus(result envfile.ApplyResult, upload bool) string {
+	if !result.OK || result.Asset == nil {
+		return "Unavailable"
+	}
+	file := result.Asset
+	if file.Exists && (strings.TrimSpace(file.Text) != "" || upload && file.Size > 0) {
+		return "Set"
+	}
+	return "Unset"
 }
 
 // moveFalKey changes presentation only; the row keeps its original group and version.
@@ -311,6 +338,10 @@ func profileDefault(group, key string) string {
 	return ""
 }
 
+func secretIsFilePath(key string) bool {
+	return strings.HasSuffix(key, "_FILE") || strings.HasSuffix(key, "_PATH")
+}
+
 func makeEnvRows(g envfile.Group, values map[string]string, filter string, profileSettings bool) []envRow {
 	examples := envfile.ExampleFields(g.Example)
 	keys := make([]string, 0, len(examples)+len(values))
@@ -322,6 +353,9 @@ func makeEnvRows(g envfile.Group, values map[string]string, filter string, profi
 	}
 	if profileSettings {
 		keys = append(keys, profileSettingKeys[g.ID]...)
+		if g.ID == "google" {
+			keys = append(keys, "GOOGLE_SA_FILE", "GOOGLE_OAUTH_TOKEN_PATH")
+		}
 		if g.ID == "ai" {
 			keys = append(keys, "LLM_PROVIDER", "OPENROUTER_API_KEY", "PIN_FAL_MODEL", "CONSULTANT_OPENROUTER_MODEL",
 				"TEXT_OPENROUTER_MODEL", "OPENAI_API_KEY", "PIN_OPENAI_MODEL", "CONSULTANT_OPENAI_MODEL", "TEXT_OPENAI_MODEL")
@@ -344,6 +378,10 @@ func makeEnvRows(g envfile.Group, values map[string]string, filter string, profi
 		value, exists := values[key]
 		asset, file := g.FileAsset(key, value)
 		secret := g.Secret(key) || profileSettings && g.ID == "pin_generator" && key == "FAL_KEY"
+		// A secret that merely resembles a filename is not a file reference.
+		if secret && !secretIsFilePath(key) {
+			file = false
+		}
 		secretFilled := secret && strings.TrimSpace(value) != ""
 		label, fileLabel := key, ""
 		defaultValue := ""
@@ -361,12 +399,13 @@ func makeEnvRows(g envfile.Group, values map[string]string, filter string, profi
 			}
 			if pathOnly {
 				secret = true
-				if file {
-					value = asset.Path
+				if _, ok := g.GoogleAsset(key, value); !ok {
+					value = ""
+					file = false
 				}
 			}
 		}
-		if secret {
+		if secret && !file && !pathOnly {
 			value = ""
 		}
 		description := examples[key]
@@ -394,7 +433,7 @@ func makeEnvRows(g envfile.Group, values map[string]string, filter string, profi
 			section = aiFieldSection(key)
 		}
 		rows = append(rows, envRow{Key: key, Label: label, Value: value, DefaultValue: defaultValue, Description: description, FileLabel: fileLabel, Section: section,
-			Secret: secret, SecretFilled: secretFilled, Exists: exists, File: file, PathOnly: pathOnly, EffectiveDefault: effectiveDefault, Choices: g.Choices[key]})
+			Secret: secret, SecretFilled: secretFilled, Exists: exists, File: file, FileUpload: file && asset.Upload(), PathOnly: pathOnly, EffectiveDefault: effectiveDefault, Choices: g.Choices[key]})
 	}
 	if profileSettings && g.ID == "ai" {
 		sectionOrder := map[string]int{"Shared AI settings": 0, "OpenRouter (Fal)": 1, "OpenRouter": 2, "OpenAI": 3}
@@ -432,14 +471,49 @@ func (h *Handler) envSave(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Setting is managed automatically or by a content profile", http.StatusBadRequest)
 		return
 	}
-	if googleProfileGroup(group, profileSettings) && googleCredentialPathKey(key) {
-		http.Error(w, "File paths are managed by the file editor", http.StatusBadRequest)
-		return
-	}
 	action := r.PostForm.Get("action")
 	if action != "save" && action != "delete" {
 		http.Error(w, "Unknown action", http.StatusBadRequest)
 		return
+	}
+	// Existing file variables and Google credential paths must remain scoped files.
+	snapshot, err := envfile.ReadFile(group.File)
+	if err != nil {
+		http.Error(w, "Cannot read settings", http.StatusBadRequest)
+		return
+	}
+	_, wasFile := group.FileAsset(key, snapshot.Doc.Values[key])
+	if group.Secret(key) && !secretIsFilePath(key) {
+		wasFile = false
+	}
+	googleFile := googleProfileGroup(group, profileSettings) && googleCredentialPathKey(key)
+	if googleFile || wasFile && action == "save" {
+		value := r.PostForm.Get("value")
+		asset, valid := group.FileAsset(key, value)
+		if googleFile {
+			asset, valid = group.GoogleAsset(key, value)
+		}
+		if action != "save" || !valid {
+			http.Error(w, "Enter a valid managed file path", http.StatusBadRequest)
+			return
+		}
+		if googleFile {
+			other := "GOOGLE_SA_FILE"
+			if key == other {
+				other = "GOOGLE_OAUTH_TOKEN_PATH"
+			}
+			otherValue := snapshot.Doc.Values[other]
+			if otherValue == "" {
+				otherValue = "/app/service_account.json"
+				if other == "GOOGLE_OAUTH_TOKEN_PATH" {
+					otherValue = "/app/token.json"
+				}
+			}
+			if otherAsset, ok := group.GoogleAsset(other, otherValue); ok && asset.Path == otherAsset.Path {
+				http.Error(w, "Google credential files must have different paths", http.StatusBadRequest)
+				return
+			}
+		}
 	}
 	if err := h.Env.Save(group.ID, r.PostForm.Get("version"), key,
 		r.PostForm.Get("value"), action == "delete"); err != nil {

@@ -9,17 +9,52 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 )
 
 const ImageLimit = 8 << 20
 
+var googlePathPattern = regexp.MustCompile(`^[A-Za-z0-9_./-]+$`)
+
 // Asset is a file reference resolved from the group's current dotenv value.
 type Asset struct {
 	Key    string
 	Path   string
 	Format string
+}
+
+// GoogleAsset resolves only the two Google credential files under the configured root.
+func (g Group) GoogleAsset(key, value string) (Asset, bool) {
+	if (key != "GOOGLE_SA_FILE" && key != "GOOGLE_OAUTH_TOKEN_PATH") ||
+		g.FilePrefix != "/app" || !googlePathPattern.MatchString(value) {
+		return Asset{}, false
+	}
+	asset, ok := g.FileAsset(key, value)
+	if !ok || asset.Format != "json" {
+		return Asset{}, false
+	}
+	return asset, true
+}
+
+func (g Group) googleAssets(values map[string]string) (map[string]Asset, error) {
+	assets := make(map[string]Asset)
+	for _, key := range []string{"GOOGLE_SA_FILE", "GOOGLE_OAUTH_TOKEN_PATH"} {
+		value := values[key]
+		if value == "" {
+			continue
+		}
+		asset, ok := g.GoogleAsset(key, value)
+		if !ok {
+			return nil, errors.New("Invalid Google credential path")
+		}
+		assets[key] = asset
+	}
+	if sa, ok := assets["GOOGLE_SA_FILE"]; ok && sa.Path == assets["GOOGLE_OAUTH_TOKEN_PATH"].Path {
+		return nil, errors.New("Google credential paths must be distinct")
+	}
+	return assets, nil
 }
 
 func (g Group) FileAsset(key, value string) (Asset, bool) {
@@ -136,6 +171,13 @@ func handleAsset(manifest Manifest, caller int, req AssetRequest) ApplyResult {
 		return ApplyResult{Message: "Cannot verify file variable"}
 	}
 	asset, ok := group.FileAsset(req.Key, env.Doc.Values[req.Key])
+	if group.FilePrefix == "/app" && (req.Key == "GOOGLE_SA_FILE" || req.Key == "GOOGLE_OAUTH_TOKEN_PATH") {
+		assets, err := group.googleAssets(env.Doc.Values)
+		if err != nil {
+			return ApplyResult{Message: err.Error()}
+		}
+		asset, ok = assets[req.Key]
+	}
 	if !ok {
 		return ApplyResult{Message: "Variable does not point to a supported file in this group"}
 	}

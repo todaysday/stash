@@ -1,5 +1,9 @@
 # Completion review
 
+## Managed file paths and status — 2026-12-16
+
+File editors now expose editable paths and report content status from the privileged helper for authorized writers. Google paths are constrained to distinct JSON files inside the configured root and feed Compose bind sources. Review fixed empty-path status, protected secret values that resemble filenames, checked default-path collisions, and confirmed saved Google paths. Code Simplifier reviewed the touched implementation; no further behavior-preserving simplification identified. Focused Go tests and diff checks are recorded below; deployment and live helper acceptance remain open in openspec/TODO.md.
+
 ## Secret status wording — 2026-12-16
 
 Secret summaries use English “Set · Hidden” and “Unset”. Code Simplifier reviewed the change; no further simplification needed. Focused Go tests passed. Live acceptance remains in openspec/TODO.md.

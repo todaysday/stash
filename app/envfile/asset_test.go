@@ -123,3 +123,50 @@ func TestFileRevisionRejectsRetarget(t *testing.T) {
 		t.Fatal("old form accepted after variable switched target")
 	}
 }
+
+func TestGoogleAssets(t *testing.T) {
+	dir := t.TempDir()
+	group := Group{FileRoot: dir, FilePrefix: "/app"}
+	for _, value := range []string{"token.json", "./token.json", "/app/token.json", filepath.Join(dir, "token.json")} {
+		asset, ok := group.GoogleAsset("GOOGLE_OAUTH_TOKEN_PATH", value)
+		if !ok || asset.Path != filepath.Join(dir, "token.json") {
+			t.Fatalf("%q: %+v, %v", value, asset, ok)
+		}
+	}
+	for _, value := range []string{"../token.json", "/app/../token.json", "token.txt", "x $(id).json", "a\n.json", "https://x/a.json"} {
+		if _, ok := group.GoogleAsset("GOOGLE_SA_FILE", value); ok {
+			t.Fatalf("unsafe path accepted: %q", value)
+		}
+	}
+	if _, ok := group.GoogleAsset("OTHER", "token.json"); ok {
+		t.Fatal("unknown key accepted")
+	}
+	if _, err := group.googleAssets(map[string]string{"GOOGLE_SA_FILE": "/app/token.json", "GOOGLE_OAUTH_TOKEN_PATH": "token.json"}); err == nil {
+		t.Fatal("same credential path accepted")
+	}
+}
+
+func TestGoogleComposeInputs(t *testing.T) {
+	dir := t.TempDir()
+	group := Group{FileRoot: dir, FilePrefix: "/app"}
+	var checked []string
+	validate := func(asset Asset) error { checked = append(checked, asset.Path); return nil }
+	values := map[string]string{"GOOGLE_SA_FILE": "/app/custom-sa.json", "GOOGLE_OAUTH_TOKEN_PATH": "nested/oauth.json"}
+	env, err := googleComposeInputs(group, values, validate)
+	if err != nil || len(checked) != 2 || len(env) != 2 ||
+		env[0] != "PINPROFIT_GOOGLE_SA_FILE="+filepath.Join(dir, "custom-sa.json") ||
+		env[1] != "PINPROFIT_GOOGLE_OAUTH_FILE="+filepath.Join(dir, "nested/oauth.json") {
+		t.Fatalf("env=%v checked=%v err=%v", env, checked, err)
+	}
+	env, err = googleComposeInputs(group, nil, validate)
+	if err != nil || env[0] != "PINPROFIT_GOOGLE_SA_FILE="+filepath.Join(dir, "service_account.json") ||
+		env[1] != "PINPROFIT_GOOGLE_OAUTH_FILE="+filepath.Join(dir, "token.json") {
+		t.Fatalf("missing credentials: env=%v err=%v", env, err)
+	}
+	if _, err := googleComposeInputs(group, map[string]string{"GOOGLE_SA_FILE": "../outside.json"}, validate); err == nil {
+		t.Fatal("invalid path accepted")
+	}
+	if _, err := googleComposeInputs(group, map[string]string{"GOOGLE_SA_FILE": "token.json"}, validate); err == nil {
+		t.Fatal("path colliding with default accepted")
+	}
+}
