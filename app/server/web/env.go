@@ -307,8 +307,14 @@ func aiFieldSection(key string) string {
 		return "OpenRouter"
 	case "OPENROUTER_API_KEY", "PIN_FAL_MODEL", "CONSULTANT_OPENROUTER_MODEL":
 		return "OpenRouter (Fal)"
-	case "OPENAI_API_KEY", "PIN_OPENAI_MODEL", "CONSULTANT_OPENAI_MODEL", "TEXT_OPENAI_MODEL":
+	case "OPENAI_API_KEY", "CONSULTANT_OPENAI_MODEL":
 		return "OpenAI"
+	case "TEXT_OPENAI_MODEL", "TEXT_OPENAI_MODE", "TEXT_OPENAI_BATCH_MAX_SIZE":
+		return "OpenAI: Text Generator & Uniqualizer"
+	case "PIN_OPENAI_MODEL", "PIN_OPENAI_MODE", "PIN_OPENAI_QUALITY", "PIN_OPENAI_COMPLEXITY", "PIN_OPENAI_BATCH_MAX_SIZE":
+		return "OpenAI: Pin Generator"
+	case "OPENAI_BATCH_MAX_RETRIES", "OPENAI_BATCH_RETRY_DELAY", "OPENAI_BATCH_POLL_INTERVAL", "OPENAI_BATCH_STALL_ALERT_MIN":
+		return "OpenAI: Batch"
 	default:
 		return "Shared AI settings"
 	}
@@ -322,10 +328,12 @@ func profileDefault(group, key string) string {
 		}
 	case "ai":
 		switch key {
+		case "LLM_PROVIDER":
+			return "openrouter"
 		case "PIN_FAL_MODEL":
 			return "fal-ai/gpt-image-2/edit"
 		case "PIN_OPENAI_MODEL":
-			return "gpt-image-2"
+			return "gpt-image-2.6-sunburst"
 		case "CONSULTANT_OPENROUTER_MODEL":
 			return "openrouter/free"
 		case "CONSULTANT_OPENAI_MODEL":
@@ -333,7 +341,23 @@ func profileDefault(group, key string) string {
 		case "TEXT_OPENROUTER_MODEL":
 			return "openai/gpt-4o-mini"
 		case "TEXT_OPENAI_MODEL":
-			return "gpt-4o-mini"
+			return "gpt-6-luna"
+		case "TEXT_OPENAI_MODE", "PIN_OPENAI_MODE":
+			return "standard"
+		case "TEXT_OPENAI_BATCH_MAX_SIZE":
+			return "50"
+		case "PIN_OPENAI_BATCH_MAX_SIZE":
+			return "20"
+		case "PIN_OPENAI_QUALITY":
+			return "low"
+		case "PIN_OPENAI_COMPLEXITY":
+			return "high"
+		case "OPENAI_BATCH_MAX_RETRIES":
+			return "2"
+		case "OPENAI_BATCH_RETRY_DELAY", "OPENAI_BATCH_STALL_ALERT_MIN":
+			return "60"
+		case "OPENAI_BATCH_POLL_INTERVAL":
+			return "30"
 		}
 	}
 	return ""
@@ -362,7 +386,9 @@ func makeEnvRows(g envfile.Group, values map[string]string, filter string, profi
 		}
 		if g.ID == "ai" {
 			keys = append(keys, "LLM_PROVIDER", "OPENROUTER_API_KEY", "PIN_FAL_MODEL", "CONSULTANT_OPENROUTER_MODEL",
-				"TEXT_OPENROUTER_MODEL", "OPENAI_API_KEY", "PIN_OPENAI_MODEL", "CONSULTANT_OPENAI_MODEL", "TEXT_OPENAI_MODEL")
+				"TEXT_OPENROUTER_MODEL", "OPENAI_API_KEY", "PIN_OPENAI_MODEL", "CONSULTANT_OPENAI_MODEL", "TEXT_OPENAI_MODEL",
+				"TEXT_OPENAI_MODE", "TEXT_OPENAI_BATCH_MAX_SIZE", "PIN_OPENAI_MODE", "PIN_OPENAI_QUALITY", "PIN_OPENAI_COMPLEXITY", "PIN_OPENAI_BATCH_MAX_SIZE",
+				"OPENAI_BATCH_MAX_RETRIES", "OPENAI_BATCH_RETRY_DELAY", "OPENAI_BATCH_POLL_INTERVAL", "OPENAI_BATCH_STALL_ALERT_MIN")
 		}
 	}
 	slices.Sort(keys)
@@ -381,6 +407,11 @@ func makeEnvRows(g envfile.Group, values map[string]string, filter string, profi
 		}
 		value, exists := values[key]
 		choices := g.Choices[key]
+		if profileSettings && g.ID == "ai" {
+			if predefined := envfile.OpenAIChoices(key); len(predefined) > 0 {
+				choices = predefined
+			}
+		}
 		if g.ID == "telegram" && key == "PINPROFIT_TELEGRAM_TIMEZONE" {
 			choices = telegramTimezoneChoices()
 			if !exists || value == "" {
@@ -439,6 +470,24 @@ func makeEnvRows(g envfile.Group, values map[string]string, filter string, profi
 			label = "Shared text model for Text Generator and Uniqualizer"
 			description = "Model shared by Text Generator and Uniqualizer."
 		}
+		if profileSettings && g.ID == "ai" {
+			switch key {
+			case "TEXT_OPENAI_MODE", "PIN_OPENAI_MODE":
+				description = "Standard runs synchronously. Flex may wait and Batch runs asynchronously; both offer 50% discount for eligible pricing. Batch sends remaining items immediately."
+			case "TEXT_OPENAI_BATCH_MAX_SIZE", "PIN_OPENAI_BATCH_MAX_SIZE":
+				description = "Maximum requests per batch (1–50000); remaining items are sent immediately."
+			case "PIN_OPENAI_QUALITY":
+				label, description = "Качество отрисовки", "Quality affects detail and cost. По умолчанию API omits quality from the request."
+			case "PIN_OPENAI_COMPLEXITY":
+				label, description = "Сложность композиции", "Complexity affects composition planning and time without a separate charge. По умолчанию API omits complexity from the request."
+			case "OPENAI_BATCH_RETRY_DELAY", "OPENAI_BATCH_POLL_INTERVAL":
+				description = "Interval in seconds, greater than zero."
+			case "OPENAI_BATCH_STALL_ALERT_MIN":
+				description = "Stall alert interval in minutes, greater than zero."
+			case "OPENAI_BATCH_MAX_RETRIES":
+				description = "Maximum retries after the initial request; zero disables retries."
+			}
+		}
 		if pathOnly {
 			description = ""
 		}
@@ -450,7 +499,7 @@ func makeEnvRows(g envfile.Group, values map[string]string, filter string, profi
 			Secret: secret, SecretFilled: secretFilled, Exists: exists, File: file, FileUpload: file && asset.Upload(), PathOnly: pathOnly, EffectiveDefault: effectiveDefault, Choices: choices})
 	}
 	if profileSettings && g.ID == "ai" {
-		sectionOrder := map[string]int{"Shared AI settings": 0, "OpenRouter (Fal)": 1, "OpenRouter": 2, "OpenAI": 3}
+		sectionOrder := map[string]int{"Shared AI settings": 0, "OpenRouter (Fal)": 1, "OpenRouter": 2, "OpenAI": 3, "OpenAI: Text Generator & Uniqualizer": 4, "OpenAI: Pin Generator": 5, "OpenAI: Batch": 6}
 		slices.SortStableFunc(rows, func(a, b envRow) int {
 			if sectionOrder[a.Section] != sectionOrder[b.Section] {
 				return sectionOrder[a.Section] - sectionOrder[b.Section]

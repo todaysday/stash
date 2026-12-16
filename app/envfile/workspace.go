@@ -46,10 +46,11 @@ func (g Group) Secret(key string) bool {
 }
 
 type Manifest struct {
-	ID     string  `json:"id"`
-	Label  string  `json:"label"`
-	Lock   string  `json:"lock"`
-	Groups []Group `json:"groups"`
+	ID             string  `json:"id"`
+	Label          string  `json:"label"`
+	Lock           string  `json:"lock"`
+	ApplySignalDir string  `json:"apply_signal_dir,omitempty"`
+	Groups         []Group `json:"groups"`
 }
 
 func LoadManifest(path string) (Manifest, error) {
@@ -57,7 +58,7 @@ func LoadManifest(path string) (Manifest, error) {
 	if err := ReadJSON(path, &m); err != nil {
 		return m, errors.New("cannot read ENV manifest")
 	}
-	if !identifier.MatchString(m.ID) || !absolute(m.Lock) || len(m.Groups) == 0 {
+	if !identifier.MatchString(m.ID) || !absolute(m.Lock) || m.ApplySignalDir != "" && !absolute(m.ApplySignalDir) || len(m.Groups) == 0 {
 		return m, errors.New("invalid ENV manifest")
 	}
 	groups, files := map[string]bool{}, map[string]bool{}
@@ -387,6 +388,11 @@ func (w *Workspace) Save(group, version, key, value string, remove bool) error {
 	if !ok {
 		return errors.New("unknown env group")
 	}
+	if group == "ai" && !remove {
+		if err := validateOpenAISetting(key, value); err != nil {
+			return err
+		}
+	}
 	if allowed := g.Choices[key]; !remove && len(allowed) > 0 && !slices.Contains(allowed, value) {
 		return errors.New("choose one of the permitted values")
 	}
@@ -396,6 +402,9 @@ func (w *Workspace) Save(group, version, key, value string, remove bool) error {
 	}
 	if version != Digest(current.Data) {
 		return ErrVersion
+	}
+	if !remove && g.Secret(key) && !strings.HasSuffix(key, "_FILE") && !strings.HasSuffix(key, "_PATH") && value == "" && current.Doc.Values[key] != "" {
+		return nil
 	}
 	data, err := current.Doc.Edit(key, value, remove)
 	if err != nil || bytes.Equal(data, current.Data) {

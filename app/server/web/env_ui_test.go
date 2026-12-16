@@ -187,7 +187,7 @@ func TestProfileAIProviderFieldsAndPinGeneratorScope(t *testing.T) {
 		"TEXT_OPENROUTER_MODEL": "openrouter-text", "TEXT_OPENAI_MODEL": "openai-text",
 	}
 	aiRows := makeEnvRows(aiGroup, aiValues, "", true)
-	require.Len(t, aiRows, 9)
+	require.Len(t, aiRows, 19)
 	aiByKey := make(map[string]envRow, len(aiRows))
 	for _, row := range aiRows {
 		aiByKey[row.Key] = row
@@ -217,11 +217,11 @@ func TestProfileAIProviderFieldsAndPinGeneratorScope(t *testing.T) {
 		defaultsByKey[row.Key] = row
 	}
 	require.Equal(t, "fal-ai/gpt-image-2/edit", defaultsByKey["PIN_FAL_MODEL"].DefaultValue)
-	require.Equal(t, "gpt-image-2", defaultsByKey["PIN_OPENAI_MODEL"].DefaultValue)
+	require.Equal(t, "gpt-image-2.6-sunburst", defaultsByKey["PIN_OPENAI_MODEL"].DefaultValue)
 	require.Equal(t, "openrouter/free", defaultsByKey["CONSULTANT_OPENROUTER_MODEL"].DefaultValue)
 	require.Equal(t, "gpt-6.1-terra", defaultsByKey["CONSULTANT_OPENAI_MODEL"].DefaultValue)
 	require.Equal(t, "openai/gpt-4o-mini", defaultsByKey["TEXT_OPENROUTER_MODEL"].DefaultValue)
-	require.Equal(t, "gpt-4o-mini", defaultsByKey["TEXT_OPENAI_MODEL"].DefaultValue)
+	require.Equal(t, "gpt-6-luna", defaultsByKey["TEXT_OPENAI_MODEL"].DefaultValue)
 	require.Empty(t, makeEnvRows(envfile.Group{ID: "text_generator"}, map[string]string{"TEXT_GEN_MODEL": "legacy"}, "", true))
 	uniqRows := makeEnvRows(envfile.Group{ID: "uniqualizer"}, map[string]string{"UNIQ_MODEL": "legacy", "UNIQ_MIN_SOURCE_ROW": "4"}, "", true)
 	require.Len(t, uniqRows, 1)
@@ -530,4 +530,59 @@ func TestSecretThatLooksLikeFileStaysMasked(t *testing.T) {
 	require.False(t, rows[0].File)
 	require.Empty(t, rows[0].Value)
 	require.True(t, rows[0].SecretFilled)
+}
+
+func TestOpenAISettingsDefaultsChoicesAndSaveValidation(t *testing.T) {
+	dir := t.TempDir()
+	state, path := filepath.Join(dir, "state"), filepath.Join(dir, "ai.env")
+	initial := []byte("OPENAI_API_KEY=existing-secret\nTEXT_OPENAI_MODEL=custom-model\n")
+	require.NoError(t, os.WriteFile(path, initial, 0600))
+	group := envfile.Group{ID: "ai", File: path, Secrets: []string{"OPENAI_API_KEY"}}
+	workspace, err := envfile.NewWorkspace(envfile.Manifest{ID: "test", Lock: filepath.Join(state, "operations.lock"), Groups: []envfile.Group{group}}, state)
+	require.NoError(t, err)
+	rows := makeEnvRows(group, map[string]string{"OPENAI_API_KEY": "existing-secret", "TEXT_OPENAI_MODEL": "custom-model"}, "", true)
+	byKey := map[string]envRow{}
+	for _, row := range rows {
+		byKey[row.Key] = row
+	}
+	defaults := map[string]string{"TEXT_OPENAI_MODEL": "gpt-6-luna", "TEXT_OPENAI_MODE": "standard", "TEXT_OPENAI_BATCH_MAX_SIZE": "50", "PIN_OPENAI_MODEL": "gpt-image-2.6-sunburst", "PIN_OPENAI_MODE": "standard", "PIN_OPENAI_QUALITY": "low", "PIN_OPENAI_COMPLEXITY": "high", "PIN_OPENAI_BATCH_MAX_SIZE": "20", "OPENAI_BATCH_MAX_RETRIES": "2", "OPENAI_BATCH_RETRY_DELAY": "60", "OPENAI_BATCH_POLL_INTERVAL": "30", "OPENAI_BATCH_STALL_ALERT_MIN": "60"}
+	clean := map[string]envRow{}
+	for _, row := range makeEnvRows(group, nil, "", true) {
+		clean[row.Key] = row
+	}
+	for key, want := range defaults {
+		require.Equal(t, want, clean[key].DefaultValue, key)
+	}
+	require.Equal(t, "custom-model", byKey["TEXT_OPENAI_MODEL"].Value)
+	require.Empty(t, byKey["OPENAI_API_KEY"].Value)
+	require.Contains(t, byKey["PIN_OPENAI_QUALITY"].Choices, "api_default")
+	require.Contains(t, byKey["PIN_OPENAI_COMPLEXITY"].Choices, "api_default")
+	invalid := map[string][]string{"TEXT_OPENAI_MODEL": {" "}, "PIN_OPENAI_MODEL": {""}, "TEXT_OPENAI_MODE": {"bad"}, "PIN_OPENAI_MODE": {"flex"}, "PIN_OPENAI_QUALITY": {"auto"}, "PIN_OPENAI_COMPLEXITY": {"max"}, "TEXT_OPENAI_BATCH_MAX_SIZE": {"0", "50001", "1.5"}, "PIN_OPENAI_BATCH_MAX_SIZE": {"0", "50001"}, "OPENAI_BATCH_MAX_RETRIES": {"-1", "999999999999999999999999999"}, "OPENAI_BATCH_RETRY_DELAY": {"0"}, "OPENAI_BATCH_POLL_INTERVAL": {"0"}, "OPENAI_BATCH_STALL_ALERT_MIN": {"0"}}
+	for key, values := range invalid {
+		for _, value := range values {
+			require.ErrorContains(t, workspace.Save("ai", envfile.Digest(initial), key, value, false), key)
+		}
+	}
+	after, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, initial, after)
+	require.NoError(t, workspace.Save("ai", envfile.Digest(initial), "OPENAI_API_KEY", "", false))
+	for _, pair := range [][2]string{{"PIN_OPENAI_QUALITY", "api_default"}, {"PIN_OPENAI_COMPLEXITY", "api_default"}, {"OPENAI_BATCH_MAX_RETRIES", "0"}, {"TEXT_OPENAI_BATCH_MAX_SIZE", "50000"}} {
+		current, err := os.ReadFile(path)
+		require.NoError(t, err)
+		require.NoError(t, workspace.Save("ai", envfile.Digest(current), pair[0], pair[1], false))
+	}
+	saved, err := os.ReadFile(path)
+	require.NoError(t, err)
+	parsed, err := envfile.Parse(saved)
+	require.NoError(t, err)
+	require.Equal(t, "existing-secret", parsed.Values["OPENAI_API_KEY"])
+	require.Equal(t, "api_default", parsed.Values["PIN_OPENAI_QUALITY"])
+	require.Equal(t, "api_default", parsed.Values["PIN_OPENAI_COMPLEXITY"])
+	tmpl, err := template.ParseFiles("templates/env.html")
+	require.NoError(t, err)
+	var body bytes.Buffer
+	require.NoError(t, tmpl.ExecuteTemplate(&body, "env.html", envPage{Groups: []envGroup{{Group: group, Rows: makeEnvRows(group, parsed.Values, "", true), Write: true}}}))
+	require.Equal(t, 2, strings.Count(body.String(), `value="api_default" selected>По умолчанию API`))
+	require.NotContains(t, body.String(), "existing-secret")
 }

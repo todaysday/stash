@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 const InstalledBinary = "/usr/local/bin/stash-env"
@@ -121,7 +123,35 @@ func (w *Workspace) Apply(ctx context.Context, rollback bool, confirmed map[stri
 	if err := w.record(Status{Message: result.Message, Applied: result.Applied, Deferred: result.Deferred}); err != nil {
 		return result, errors.New("cannot record apply status")
 	}
+	if result.OK && w.ApplySignalDir != "" {
+		if err := publishApplySignal(w.ApplySignalDir); err != nil {
+			result.OK = false
+			result.Message = "Containers updated, but Apply success signal could not be published"
+			data, marshalErr := json.Marshal(request.Groups)
+			if marshalErr != nil || w.saveState("retry.json", data) != nil {
+				result.Message += "; pending retry could not be recorded"
+			}
+			return result, nil
+		}
+	}
 	return result, nil
+}
+
+func publishApplySignal(dir string) error {
+	generation, err := uuid.NewRandom()
+	if err != nil {
+		return err
+	}
+	data, err := json.Marshal(map[string]string{"generation": generation.String()})
+	if err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return atomicWrite(root, "apply-success.json", data, nil)
 }
 
 func (w *Workspace) retryGroups() []string {

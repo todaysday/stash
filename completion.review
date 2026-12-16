@@ -77,3 +77,7 @@ Profile-enabled Shared AI now exposes one text model per provider for Text Gener
 ## Pinterest UI language field removal — 2026-12-16
 
 Profile-enabled workspaces hide `PINTEREST_UI_LANG` from every group, including stale env values and example fields, and reject forged manual saves through the same server-side key filter. Added rendered tests for default and filtered views plus real workspace save checks; unrelated Publisher settings save, and non-profile visibility stays unchanged. Code Simplifier reviewed the filter and test setup; no further clarity improvement identified. `go test ./app/envfile ./app/server/web ./app/server` passed. Live authenticated acceptance remains open in `openspec/TODO.md`.
+
+## OpenAI generation settings — 2026-12-16
+
+Code Simplifier reviewed the new settings, validation, Apply signal and tests; simplified choice membership without changing behavior. Shared AI now exposes and validates OpenAI generation settings, preserves existing secrets and publishes a successful Apply generation for batch workers. Focused Go tests and Linux amd64 build passed. Full Go race suite passed on Voyar using an isolated network and temporary localhost PostgreSQL binding. Installed service permissions, authenticated Save/Apply and worker recovery remain unverified; see `openspec/TODO.md`.
