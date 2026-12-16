@@ -338,6 +338,66 @@ func TestGoogleCredentialPathMutationBlockedAndOtherSettingsSave(t *testing.T) {
 	require.Equal(t, "./next-cache.json", saved.Values["GOOGLE_OAUTH_DISCOVERY_CACHE_PATH"])
 }
 
+func TestPinterestUILanguageHiddenAndRejectedInProfileWorkspace(t *testing.T) {
+	require.False(t, visibleEnvKey("publisher", "PINTEREST_UI_LANG", true))
+	require.True(t, visibleEnvKey("publisher", "PINTEREST_UI_LANG", false), "non-profile workspaces retain existing fields")
+	dir := t.TempDir()
+	state := filepath.Join(dir, "state")
+	profileRoot := filepath.Join(dir, "profiles")
+	profileEnv := filepath.Join(dir, "text.env")
+	groupEnv := filepath.Join(dir, "publisher.env")
+	example := filepath.Join(dir, "publisher.example.env")
+	contents := []byte("PINTEREST_UI_LANG=es\nAUDIENCE_TZ_OFFSET_HOURS=8\n")
+	require.NoError(t, os.WriteFile(profileEnv, []byte("TEXT_GEN_MODEL=legacy\n"), 0600))
+	require.NoError(t, os.WriteFile(groupEnv, contents, 0600))
+	require.NoError(t, os.WriteFile(example, []byte("PINTEREST_UI_LANG=\nAUDIENCE_TZ_OFFSET_HOURS=\n"), 0600))
+	workspace, err := envfile.NewWorkspace(envfile.Manifest{ID: "demo", Lock: filepath.Join(state, "operations.lock"), Groups: []envfile.Group{
+		{ID: "text_generator", Label: "Text Generator", File: profileEnv, ProfileRoot: profileRoot},
+		{ID: "publisher", Label: "Publisher", File: groupEnv, Example: example},
+	}}, state)
+	require.NoError(t, err)
+	auth := &mocks.AuthProviderMock{
+		GetSessionUserFunc:      func(context.Context, string) (string, bool) { return "editor", true },
+		CheckUserPermissionFunc: func(string, string, bool) bool { return true },
+	}
+	h := &Handler{Deps: Deps{Env: workspace, Auth: auth}}
+	h.envCSRF[0] = 1
+	h.tmpl, err = parseTemplates()
+	require.NoError(t, err)
+	require.NoError(t, h.initEnvTemplate())
+
+	for _, query := range []string{"", "?q=PINTEREST_UI_LANG"} {
+		req := httptest.NewRequest(http.MethodGet, "/"+query, http.NoBody)
+		req.AddCookie(&http.Cookie{Name: cookie.SessionCookieNames[0], Value: "editor-session"})
+		response := httptest.NewRecorder()
+		h.envIndex(response, req)
+		require.Equal(t, http.StatusOK, response.Code)
+		require.NotContains(t, response.Body.String(), `name="key" value="PINTEREST_UI_LANG"`, query)
+		require.NotContains(t, response.Body.String(), `<code>PINTEREST_UI_LANG</code>`, query)
+	}
+
+	post := func(key, value string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/web/env/save", http.NoBody)
+		req.AddCookie(&http.Cookie{Name: cookie.SessionCookieNames[0], Value: "editor-session"})
+		form := url.Values{"group": {"publisher"}, "key": {key}, "value": {value}, "version": {envfile.Digest(contents)}, "action": {"save"}, "csrf": {h.envToken(req)}}
+		req = httptest.NewRequest(http.MethodPost, "/web/env/save", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.AddCookie(&http.Cookie{Name: cookie.SessionCookieNames[0], Value: "editor-session"})
+		response := httptest.NewRecorder()
+		h.envSave(response, req)
+		return response
+	}
+	require.Equal(t, http.StatusBadRequest, post("PINTEREST_UI_LANG", "fr").Code)
+	require.Equal(t, http.StatusSeeOther, post("AUDIENCE_TZ_OFFSET_HOURS", "9").Code)
+	after, err := os.ReadFile(groupEnv)
+	require.NoError(t, err)
+	saved, err := envfile.Parse(after)
+	require.NoError(t, err)
+	require.Equal(t, "es", saved.Values["PINTEREST_UI_LANG"])
+	require.Equal(t, "9", saved.Values["AUDIENCE_TZ_OFFSET_HOURS"])
+}
+
 func TestGoogleCredentialFileEditorsKeepGroupWriteAccess(t *testing.T) {
 	dir := t.TempDir()
 	envPath := filepath.Join(dir, "google.env")

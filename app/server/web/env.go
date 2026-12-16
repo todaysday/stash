@@ -247,6 +247,9 @@ func visibleEnvKey(group, key string, profileSettings bool) bool {
 	if !profileSettings {
 		return true
 	}
+	if key == "PINTEREST_UI_LANG" {
+		return false
+	}
 	if group == "ai" && key == "FAL_KEY" {
 		return false
 	}

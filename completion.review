@@ -65,3 +65,7 @@ For workspaces with content profiles enabled through `text_generator`, the Googl
 ## Shared text model controls — 2026-12-16
 
 Profile-enabled Shared AI now exposes one text model per provider for Text Generator and Uniqualizer, with defaults `openai/gpt-4o-mini` and `gpt-4o-mini`; clear shared labels and search terms identify both consumers. Profile-backed legacy `TEXT_GEN_MODEL` and `UNIQ_MODEL` are hidden and rejected on save; `UNIQ_MIN_SOURCE_ROW`, Pin controls, and consultant models remain separate. Empty profile Text Generator section is omitted while errors and pending state remain visible; non-profile empty groups retain Add variable. Code Simplifier reviewed the changed implementation and tests; no additional behavior-preserving simplification identified. `go test ./app/envfile ./app/server/web ./app/server` and `git diff --check` passed. Authenticated live acceptance remains open in `openspec/TODO.md`.
+
+## Pinterest UI language field removal — 2026-12-16
+
+Profile-enabled workspaces hide `PINTEREST_UI_LANG` from every group, including stale env values and example fields, and reject forged manual saves through the same server-side key filter. Added rendered tests for default and filtered views plus real workspace save checks; unrelated Publisher settings save, and non-profile visibility stays unchanged. Code Simplifier reviewed the filter and test setup; no further clarity improvement identified. `go test ./app/envfile ./app/server/web ./app/server` passed. Live authenticated acceptance remains open in `openspec/TODO.md`.
