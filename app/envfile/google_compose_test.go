@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestValidateGoogleCompose(t *testing.T) {
@@ -65,6 +66,22 @@ func TestRestartGoogleController(t *testing.T) {
 				t.Fatalf("err=%v calls=%d", err, calls)
 			}
 		})
+	}
+}
+
+func TestControllerRestartHasIndependentBoundedDeadline(t *testing.T) {
+	controllerCtx, cancelController := newControllerRestartContext()
+	defer cancelController()
+	deadline, ok := controllerCtx.Deadline()
+	if !ok || controllerCtx.Err() != nil {
+		t.Fatalf("controller context unavailable: deadline=%v err=%v", ok, controllerCtx.Err())
+	}
+	remaining := time.Until(deadline)
+	if remaining <= 0 || remaining > controllerRestartLimit {
+		t.Fatalf("controller timeout outside bound: %v", remaining)
+	}
+	if helperApplyTimeout < composeApplyTimeout+controllerRestartLimit {
+		t.Fatalf("outer helper deadline %v cannot cover Compose and controller limits", helperApplyTimeout)
 	}
 }
 

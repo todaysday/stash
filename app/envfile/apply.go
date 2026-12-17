@@ -21,6 +21,12 @@ import (
 
 const InstalledBinary = "/usr/local/bin/stash-env"
 
+const (
+	composeApplyTimeout    = 90 * time.Second
+	controllerRestartLimit = 30 * time.Second
+	helperApplyTimeout     = composeApplyTimeout + controllerRestartLimit + 5*time.Second
+)
+
 type ApplyRequest struct {
 	GoogleAuthContract int               `json:"google_auth_contract"`
 	Groups             []string          `json:"groups"`
@@ -109,7 +115,9 @@ func (w *Workspace) Apply(ctx context.Context, rollback bool, confirmed map[stri
 	if err != nil {
 		return ApplyResult{}, errors.New("cannot read applied baseline")
 	}
-	result := applyHelper(ctx, request)
+	helperCtx, cancel := context.WithTimeout(ctx, helperApplyTimeout)
+	defer cancel()
+	result := applyHelper(helperCtx, request)
 	if result.OK {
 		if err := w.finishApply(old, snapshots); err != nil {
 			result.OK = false
@@ -365,7 +373,7 @@ func RunPrivileged(reader io.Reader, writer io.Writer) {
 		result.Message = err.Error()
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), composeApplyTimeout)
 	defer cancel()
 	run := composeRunner(ctx, policy, env)
 	if err := validateGoogleCompose(run, env); err != nil {
@@ -379,11 +387,17 @@ func RunPrivileged(reader io.Reader, writer io.Writer) {
 	}
 	result = applyServices(policy.State, services, run)
 	if result.OK && googleChanged {
-		if err := restartGoogleController(systemctlRunner(ctx)); err != nil {
+		controllerCtx, controllerCancel := newControllerRestartContext()
+		defer controllerCancel()
+		if err := restartGoogleController(systemctlRunner(controllerCtx)); err != nil {
 			result.OK = false
 			result.Message = "Google controller restart failed; changes remain pending"
 		}
 	}
+}
+
+func newControllerRestartContext() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), controllerRestartLimit)
 }
 
 func ownedBy(info os.FileInfo, uid int) bool {

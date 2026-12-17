@@ -85,3 +85,7 @@ Code Simplifier reviewed the new settings, validation, Apply signal and tests; s
 ## Apply signal failure status — 2026-12-16
 
 Apply now records history after signal publishing and retry-state handling, so returned result and persistent history report the same final outcome. Added success and signal-publication failure tests covering message/applied/deferred consistency and retry persistence. Code Simplifier reviewed the changed control flow and test seam; no further behavior-preserving simplification identified. `go test ./app/envfile` passed locally. Linux amd64 build and full `go test -race ./...` passed on Voyar using an isolated temporary PostgreSQL helper. Production signal permissions, worker recovery and authenticated Apply acceptance remain deferred; see `openspec/TODO.md`.
+
+## Google Apply controller restart timeout — 2026-12-17
+
+Separated the 90-second Compose budget from a bounded 30-second controller restart context, so slow Compose work cannot consume systemctl's time budget. Workspace Apply now gives the helper an overall 125-second budget for both phases while still inheriting any earlier request cancellation/deadline. Added regression coverage for independent controller context and total helper budget. Code Simplifier reviewed the timeout setup and test; removed redundant canceled-context setup, with no further simplification needed. `go test ./app/envfile ./app/server/web` and `git diff --check` passed.
