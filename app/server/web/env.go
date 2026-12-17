@@ -382,7 +382,7 @@ func makeEnvRows(g envfile.Group, values map[string]string, filter string, profi
 	if profileSettings {
 		keys = append(keys, profileSettingKeys[g.ID]...)
 		if g.ID == "google" {
-			keys = append(keys, "GOOGLE_SA_FILE", "GOOGLE_OAUTH_TOKEN_PATH")
+			keys = append(keys, "GOOGLE_AUTH_MODE", "GOOGLE_SA_FILE", "GOOGLE_OAUTH_TOKEN_PATH")
 		}
 		if g.ID == "ai" {
 			keys = append(keys, "LLM_PROVIDER", "OPENROUTER_API_KEY", "PIN_FAL_MODEL", "CONSULTANT_OPENROUTER_MODEL",
@@ -407,6 +407,9 @@ func makeEnvRows(g envfile.Group, values map[string]string, filter string, profi
 		}
 		value, exists := values[key]
 		choices := g.Choices[key]
+		if profileSettings && g.ID == "google" && key == "GOOGLE_AUTH_MODE" {
+			choices = []string{"oauth", "service_account"}
+		}
 		if profileSettings && g.ID == "ai" {
 			if predefined := envfile.OpenAIChoices(key); len(predefined) > 0 {
 				choices = predefined
@@ -539,6 +542,10 @@ func (h *Handler) envSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	action := r.PostForm.Get("action")
+	if googleProfileGroup(group, profileSettings) && key == "GOOGLE_AUTH_MODE" && (action != "save" || !slices.Contains([]string{"oauth", "service_account"}, r.PostForm.Get("value"))) {
+		http.Error(w, "Select oauth or service_account", http.StatusBadRequest)
+		return
+	}
 	if action != "save" && action != "delete" {
 		http.Error(w, "Unknown action", http.StatusBadRequest)
 		return
@@ -571,9 +578,9 @@ func (h *Handler) envSave(w http.ResponseWriter, r *http.Request) {
 			}
 			otherValue := snapshot.Doc.Values[other]
 			if otherValue == "" {
-				otherValue = "/app/service_account.json"
+				otherValue = "/app/google/service_account.json"
 				if other == "GOOGLE_OAUTH_TOKEN_PATH" {
-					otherValue = "/app/token.json"
+					otherValue = "/app/google/token.json"
 				}
 			}
 			if otherAsset, ok := group.GoogleAsset(other, otherValue); ok && asset.Path == otherAsset.Path {

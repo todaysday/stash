@@ -1152,3 +1152,24 @@ MIT License - see [LICENSE](LICENSE) for details.
 ### Content profile editor
 
 An ENV group may set `profile_root` to an absolute, root-owned directory for content profiles. Its directory group must be readable by the PinProfit processes; use mode `0750`. The group’s existing ENV write permission controls profile creation and editing. Profile changes are visible through the parent directory mount; they do not require an ENV apply. Create a lowercase ID in **Manage content profiles**, then fill each JSON and text file and upload the three PNG references. Missing and malformed files are marked in the list. The PinProfit profile loader performs full semantic and cross-profile validation before a profile can run. File saves reject stale versions and use atomic replacement. Do not place secrets in profiles.
+
+#### PinProfit Google credentials
+
+In the Google settings group, select `GOOGLE_AUTH_MODE` explicitly: `oauth` or
+`service_account`. Existing installations must select a mode before Apply. Both
+modes require `GOOGLE_OAUTH_TOKEN_PATH`; service-account mode also requires
+`GOOGLE_SA_FILE`. Paths must be distinct JSON files within the configured Google
+file root, using paths under `/app/google` or relative paths. The OAuth token and
+service-account files are secrets; use a private directory and file permissions such as `0750` and `0640`
+with a dedicated controller group.
+
+Save a complete replacement through the managed file editor, then use Apply to
+recreate running consumers. Apply checks the selected credential files and the
+resolved Compose model, including the Google authentication contract and the
+read-only Google directory mount. The root-owned Apply policy must set
+`google_controller_unit` to `pinprofit-control.service`. Apply restarts the
+controller when it is running and verifies it becomes active; an inactive
+controller stays stopped. A failed Apply leaves changes pending; inspect
+the status and retry after correcting the cause. Stopped consumers use the saved
+configuration on their next start. Apply does not verify Google grants; follow
+the PinProfit consent and verification guide before starting Google work.

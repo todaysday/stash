@@ -28,7 +28,7 @@ type Asset struct {
 // GoogleAsset resolves only the two Google credential files under the configured root.
 func (g Group) GoogleAsset(key, value string) (Asset, bool) {
 	if (key != "GOOGLE_SA_FILE" && key != "GOOGLE_OAUTH_TOKEN_PATH") ||
-		g.FilePrefix != "/app" || !googlePathPattern.MatchString(value) {
+		g.FilePrefix != "/app/google" || !googlePathPattern.MatchString(value) {
 		return Asset{}, false
 	}
 	asset, ok := g.FileAsset(key, value)
@@ -171,7 +171,7 @@ func handleAsset(manifest Manifest, caller int, req AssetRequest) ApplyResult {
 		return ApplyResult{Message: "Cannot verify file variable"}
 	}
 	asset, ok := group.FileAsset(req.Key, env.Doc.Values[req.Key])
-	if group.FilePrefix == "/app" && (req.Key == "GOOGLE_SA_FILE" || req.Key == "GOOGLE_OAUTH_TOKEN_PATH") {
+	if group.FilePrefix == "/app/google" && (req.Key == "GOOGLE_SA_FILE" || req.Key == "GOOGLE_OAUTH_TOKEN_PATH") {
 		assets, err := group.googleAssets(env.Doc.Values)
 		if err != nil {
 			return ApplyResult{Message: err.Error()}
@@ -192,6 +192,7 @@ func editAsset(scopePath string, asset Asset, req AssetRequest) (AssetSnapshot, 
 	directoryError := errors.New("Managed file directory is unavailable or unsafe")
 	scopeInfo, err := os.Lstat(scopePath)
 	if err != nil || !scopeInfo.IsDir() || scopeInfo.Mode().Perm()&0022 != 0 ||
+		isGoogleCredential(asset) && scopeInfo.Mode().Perm()&0007 != 0 ||
 		trustedPath(filepath.Dir(scopePath)) != nil {
 		return AssetSnapshot{}, directoryError
 	}
@@ -222,7 +223,8 @@ func editAssetScope(scopePath string, scopeInfo os.FileInfo, asset Asset, req As
 	for part := parent; part != "."; part = filepath.Dir(part) {
 		dir, err := scope.Lstat(part)
 		if err != nil || !dir.IsDir() || dir.Mode().Perm()&0022 != 0 ||
-			(!ownedBy(dir, 0) && !ownedBy(dir, uid)) {
+			(!ownedBy(dir, 0) && !ownedBy(dir, uid)) ||
+			isGoogleCredential(asset) && (dir.Mode().Perm()&0007 != 0 || !sameGroup(dir, gid)) {
 			return AssetSnapshot{}, directoryError
 		}
 		if part == parent {
@@ -249,7 +251,7 @@ func editAssetIn(root *os.Root, asset Asset, req AssetRequest, uid, gid int) (As
 	}
 	snapshot := AssetSnapshot{Version: assetVersion(asset.Path, nil, false)}
 	if current.Info != nil {
-		if !ownedBy(current.Info, uid) && !ownedBy(current.Info, 0) {
+		if (!ownedBy(current.Info, uid) && !ownedBy(current.Info, 0)) || isGoogleCredential(asset) && !sameGroup(current.Info, gid) {
 			return AssetSnapshot{}, errors.New("Managed file has unexpected ownership")
 		}
 		snapshot.Version, snapshot.Exists, snapshot.Size = assetVersion(asset.Path, current.Data, true), true, len(current.Data)
@@ -309,6 +311,15 @@ func readAsset(root *os.Root, name string, limit int64) (Snapshot, error) {
 	return Snapshot{Data: data, Info: info}, nil
 }
 
+func isGoogleCredential(asset Asset) bool {
+	return asset.Key == "GOOGLE_OAUTH_TOKEN_PATH" || asset.Key == "GOOGLE_SA_FILE"
+}
+
+func sameGroup(info os.FileInfo, gid int) bool {
+	_, actual, ok := fileIDs(info)
+	return ok && actual == gid
+}
+
 func validateAsset(asset Asset, data []byte) error {
 	if int64(len(data)) > asset.Limit() {
 		return errors.New("File is too large")
@@ -317,6 +328,25 @@ func validateAsset(asset Asset, data []byte) error {
 	case "json":
 		if !utf8.Valid(data) || !json.Valid(data) {
 			return errors.New("Enter valid JSON")
+		}
+		if isGoogleCredential(asset) {
+			var credential map[string]any
+			if json.Unmarshal(data, &credential) != nil {
+				return errors.New("Google credential is incomplete")
+			}
+			keys := []string{"refresh_token", "client_id", "client_secret", "token_uri"}
+			if asset.Key == "GOOGLE_SA_FILE" {
+				keys = []string{"type", "client_email", "private_key", "token_uri"}
+			}
+			for _, key := range keys {
+				value, ok := credential[key].(string)
+				if !ok || strings.TrimSpace(value) == "" {
+					return errors.New("Google credential is incomplete")
+				}
+			}
+			if credential["token_uri"] != "https://oauth2.googleapis.com/token" || asset.Key == "GOOGLE_SA_FILE" && credential["type"] != "service_account" {
+				return errors.New("Google credential is invalid")
+			}
 		}
 	case "text":
 		if !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {

@@ -99,16 +99,16 @@ func TestTelegramTimezoneDropdownAndValidation(t *testing.T) {
 
 func TestGoogleCredentialEditorsAndPathFiltering(t *testing.T) {
 	dir := t.TempDir()
-	group := envfile.Group{ID: "google", Label: "Google", FileRoot: dir, FilePrefix: "/app"}
+	group := envfile.Group{ID: "google", Label: "Google", FileRoot: dir, FilePrefix: "/app/google"}
 	values := map[string]string{
-		"GOOGLE_SA_FILE":                    "/app/service_account.json",
-		"GOOGLE_OAUTH_TOKEN_PATH":           "/app/token.json",
-		"GOOGLE_SERVICE_ACCOUNT_PATH":       "/app/service_account.json",
+		"GOOGLE_SA_FILE":                    "/app/google/service_account.json",
+		"GOOGLE_OAUTH_TOKEN_PATH":           "/app/google/token.json",
+		"GOOGLE_SERVICE_ACCOUNT_PATH":       "/app/google/service_account.json",
 		"PINPROFIT_CONTENT_ROOT_FOLDER_ID":  "folder-id",
 		"GOOGLE_OAUTH_DISCOVERY_CACHE_PATH": "./cache.json",
 	}
 	rows := makeEnvRows(group, values, "", true)
-	require.Len(t, rows, 4)
+	require.Len(t, rows, 5)
 	byKey := make(map[string]envRow, len(rows))
 	for _, row := range rows {
 		byKey[row.Key] = row
@@ -138,8 +138,8 @@ func TestGoogleCredentialEditorsAndPathFiltering(t *testing.T) {
 	require.Contains(t, html, `name="key" value="GOOGLE_SA_FILE"`)
 	require.Contains(t, html, `name="key" value="GOOGLE_OAUTH_TOKEN_PATH"`)
 	require.NotContains(t, html, "GOOGLE_SERVICE_ACCOUNT_PATH")
-	require.Contains(t, html, "/app/service_account.json")
-	require.Contains(t, html, "/app/token.json")
+	require.Contains(t, html, "/app/google/service_account.json")
+	require.Contains(t, html, "/app/google/token.json")
 	require.NotContains(t, html, "Add variable")
 }
 
@@ -330,12 +330,12 @@ func TestGoogleCredentialPathMutationBlockedAndOtherSettingsSave(t *testing.T) {
 	state := filepath.Join(dir, "state")
 	googleEnv := filepath.Join(dir, "google.env")
 	textEnv := filepath.Join(dir, "text.env")
-	googleContents := []byte("GOOGLE_SA_FILE=/app/service_account.json\nGOOGLE_OAUTH_TOKEN_PATH=/app/token.json\n" +
-		"GOOGLE_SERVICE_ACCOUNT_PATH=/app/service_account.json\nPINPROFIT_CONTENT_ROOT_FOLDER_ID=old-folder\nGOOGLE_OAUTH_DISCOVERY_CACHE_PATH=./cache.json\n")
+	googleContents := []byte("GOOGLE_SA_FILE=/app/google/service_account.json\nGOOGLE_OAUTH_TOKEN_PATH=/app/google/token.json\n" +
+		"GOOGLE_SERVICE_ACCOUNT_PATH=/app/google/service_account.json\nPINPROFIT_CONTENT_ROOT_FOLDER_ID=old-folder\nGOOGLE_OAUTH_DISCOVERY_CACHE_PATH=./cache.json\n")
 	require.NoError(t, os.WriteFile(googleEnv, googleContents, 0600))
 	require.NoError(t, os.WriteFile(textEnv, []byte("TEXT_GEN_MODEL=old\n"), 0600))
 	workspace, err := envfile.NewWorkspace(envfile.Manifest{ID: "demo", Lock: filepath.Join(state, "operations.lock"), Groups: []envfile.Group{
-		{ID: "google", Label: "Google", File: googleEnv, Services: []string{"collector"}, FileRoot: filepath.Join(dir, "assets"), FilePrefix: "/app"},
+		{ID: "google", Label: "Google", File: googleEnv, Services: []string{"collector"}, FileRoot: filepath.Join(dir, "assets"), FilePrefix: "/app/google"},
 		{ID: "text_generator", Label: "Text Generator", File: textEnv, Services: []string{"text"}, ProfileRoot: filepath.Join(dir, "profiles")},
 	}}, state)
 	require.NoError(t, err)
@@ -364,14 +364,14 @@ func TestGoogleCredentialPathMutationBlockedAndOtherSettingsSave(t *testing.T) {
 		require.Equal(t, http.StatusBadRequest, post(key, "../escape.json", envfile.Digest(googleContents)).Code)
 		require.Equal(t, http.StatusBadRequest, post(key, "", envfile.Digest(googleContents)).Code)
 	}
-	require.Equal(t, http.StatusBadRequest, post("GOOGLE_SA_FILE", "/app/token.json", envfile.Digest(googleContents)).Code)
-	require.Equal(t, http.StatusBadRequest, post("GOOGLE_SERVICE_ACCOUNT_PATH", "/app/changed.json", envfile.Digest(googleContents)).Code)
-	require.Equal(t, http.StatusSeeOther, post("GOOGLE_SA_FILE", "/app/changed.json", envfile.Digest(googleContents)).Code)
+	require.Equal(t, http.StatusBadRequest, post("GOOGLE_SA_FILE", "/app/google/token.json", envfile.Digest(googleContents)).Code)
+	require.Equal(t, http.StatusBadRequest, post("GOOGLE_SERVICE_ACCOUNT_PATH", "/app/google/changed.json", envfile.Digest(googleContents)).Code)
+	require.Equal(t, http.StatusSeeOther, post("GOOGLE_SA_FILE", "/app/google/changed.json", envfile.Digest(googleContents)).Code)
 	googleContents, err = os.ReadFile(googleEnv)
 	require.NoError(t, err)
 	googleSaved, err := envfile.Parse(googleContents)
 	require.NoError(t, err)
-	require.Equal(t, "/app/changed.json", googleSaved.Values["GOOGLE_SA_FILE"])
+	require.Equal(t, "/app/google/changed.json", googleSaved.Values["GOOGLE_SA_FILE"])
 	require.Equal(t, http.StatusSeeOther, post("PINPROFIT_CONTENT_ROOT_FOLDER_ID", "new-folder", envfile.Digest(googleContents)).Code)
 	after, err := os.ReadFile(googleEnv)
 	require.NoError(t, err)
@@ -453,13 +453,13 @@ func TestGoogleCredentialFileEditorsKeepGroupWriteAccess(t *testing.T) {
 	envPath := filepath.Join(dir, "google.env")
 	fileRoot := filepath.Join(dir, "google")
 	require.NoError(t, os.Mkdir(fileRoot, 0700))
-	require.NoError(t, os.WriteFile(envPath, []byte("GOOGLE_SA_FILE=/app/service_account.json\nGOOGLE_OAUTH_TOKEN_PATH=/app/token.json\n"+
-		"GOOGLE_SERVICE_ACCOUNT_PATH=/app/service_account.json\nGOOGLE_OAUTH_DISCOVERY_CACHE_PATH=./cache.json\n"), 0600))
+	require.NoError(t, os.WriteFile(envPath, []byte("GOOGLE_SA_FILE=/app/google/service_account.json\nGOOGLE_OAUTH_TOKEN_PATH=/app/google/token.json\n"+
+		"GOOGLE_SERVICE_ACCOUNT_PATH=/app/google/service_account.json\nGOOGLE_OAUTH_DISCOVERY_CACHE_PATH=./cache.json\n"), 0600))
 	textEnv := filepath.Join(dir, "text.env")
 	require.NoError(t, os.WriteFile(textEnv, []byte("TEXT_GEN_MODEL=default\n"), 0600))
 	state := filepath.Join(dir, "state")
 	workspace, err := envfile.NewWorkspace(envfile.Manifest{ID: "demo", Lock: filepath.Join(state, "operations.lock"), Groups: []envfile.Group{
-		{ID: "google", File: envPath, Services: []string{"collector"}, FileRoot: fileRoot, FilePrefix: "/app"},
+		{ID: "google", File: envPath, Services: []string{"collector"}, FileRoot: fileRoot, FilePrefix: "/app/google"},
 		{ID: "text_generator", File: textEnv, Services: []string{"text"}, ProfileRoot: filepath.Join(dir, "profiles")},
 	}}, state)
 	require.NoError(t, err)

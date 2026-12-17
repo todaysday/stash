@@ -22,8 +22,9 @@ import (
 const InstalledBinary = "/usr/local/bin/stash-env"
 
 type ApplyRequest struct {
-	Groups   []string          `json:"groups"`
-	Expected map[string]string `json:"expected"`
+	GoogleAuthContract int               `json:"google_auth_contract"`
+	Groups             []string          `json:"groups"`
+	Expected           map[string]string `json:"expected"`
 }
 
 type helperRequest struct {
@@ -44,13 +45,14 @@ type ApplyResult struct {
 }
 
 type ApplyPolicy struct {
-	Manifest string            `json:"manifest"`
-	Project  string            `json:"project"`
-	WorkDir  string            `json:"work_dir"`
-	Compose  []string          `json:"compose"`
-	Env      string            `json:"env"`
-	State    string            `json:"state"`
-	Inputs   map[string]string `json:"inputs"`
+	Manifest             string            `json:"manifest"`
+	Project              string            `json:"project"`
+	WorkDir              string            `json:"work_dir"`
+	Compose              []string          `json:"compose"`
+	Env                  string            `json:"env"`
+	State                string            `json:"state"`
+	Inputs               map[string]string `json:"inputs"`
+	GoogleControllerUnit string            `json:"google_controller_unit"`
 }
 
 func (w *Workspace) Pending() (map[string]string, error) {
@@ -194,7 +196,7 @@ func (w *Workspace) prepareApply(rollback bool, confirmed map[string]string) (Ap
 			return ApplyRequest{}, nil, nil, errors.New("no retained applied version to restore")
 		}
 	}
-	request := ApplyRequest{Expected: make(map[string]string)}
+	request := ApplyRequest{GoogleAuthContract: 1, Expected: make(map[string]string)}
 	for _, g := range w.Groups {
 		_, dirty := pending[g.ID]
 		if dirty || rollback && !bytes.Equal(current[g.ID].Data, target[g.ID]) {
@@ -349,6 +351,10 @@ func RunPrivileged(reader io.Reader, writer io.Writer) {
 		return
 	}
 
+	if req.GoogleAuthContract != 1 {
+		result.Message = "Incompatible Google authentication Apply version"
+		return
+	}
 	dir, err := os.MkdirTemp(policy.State, "env-")
 	if err != nil {
 		return
@@ -361,7 +367,23 @@ func RunPrivileged(reader io.Reader, writer io.Writer) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
-	result = applyServices(policy.State, services, composeRunner(ctx, policy, env))
+	run := composeRunner(ctx, policy, env)
+	if err := validateGoogleCompose(run, env); err != nil {
+		result.Message = err.Error()
+		return
+	}
+	googleChanged := slices.Contains(req.Groups, "google") && policy.Inputs["google"] == "PINPROFIT_GOOGLE_ENV"
+	if googleChanged && policy.GoogleControllerUnit != "pinprofit-control.service" {
+		result.Message = "Google controller restart policy is missing or incompatible"
+		return
+	}
+	result = applyServices(policy.State, services, run)
+	if result.OK && googleChanged {
+		if err := restartGoogleController(systemctlRunner(ctx)); err != nil {
+			result.OK = false
+			result.Message = "Google controller restart failed; changes remain pending"
+		}
+	}
 }
 
 func ownedBy(info os.FileInfo, uid int) bool {
@@ -430,10 +452,16 @@ func stageInputs(dir string, uid int, m Manifest, p ApplyPolicy, req ApplyReques
 			return nil, nil, errors.New("cannot stage env input")
 		}
 		env = append(env, variable+"="+staged)
-		if variable == "PINPROFIT_GOOGLE_ENV" && g.FileRoot != "" && g.FilePrefix == "/app" {
+		if variable == "PINPROFIT_GOOGLE_ENV" && g.FileRoot != "" && g.FilePrefix == "/app/google" {
 			googleEnv, err := googleComposeInputs(g, snap.Doc.Values, func(asset Asset) error {
-				_, err := editAsset(g.FileRoot, asset, AssetRequest{})
-				return err
+				snap, err := editAsset(g.FileRoot, asset, AssetRequest{validateCurrent: true})
+				if err != nil {
+					return err
+				}
+				if !snap.Exists {
+					return errors.New("Required Google credential file is missing")
+				}
+				return nil
 			})
 			if err != nil {
 				return nil, nil, err
@@ -459,26 +487,121 @@ func stageInputs(dir string, uid int, m Manifest, p ApplyPolicy, req ApplyReques
 }
 
 func googleComposeInputs(g Group, values map[string]string, validate func(Asset) error) ([]string, error) {
+	mode := values["GOOGLE_AUTH_MODE"]
+	if mode != "oauth" && mode != "service_account" {
+		return nil, errors.New("Select Google authentication mode: oauth or service_account")
+	}
 	assets, err := g.googleAssets(values)
 	if err != nil {
 		return nil, err
 	}
-	sa, oauth := assets["GOOGLE_SA_FILE"].Path, assets["GOOGLE_OAUTH_TOKEN_PATH"].Path
-	if sa == "" {
-		sa = filepath.Join(g.FileRoot, "service_account.json")
+	required := []string{"GOOGLE_OAUTH_TOKEN_PATH"}
+	if mode == "service_account" {
+		required = append(required, "GOOGLE_SA_FILE")
 	}
-	if oauth == "" {
-		oauth = filepath.Join(g.FileRoot, "token.json")
-	}
-	if sa == oauth {
-		return nil, errors.New("Google credential paths must be distinct")
-	}
-	for _, asset := range []Asset{{Path: sa, Format: "json"}, {Path: oauth, Format: "json"}} {
+	for _, key := range required {
+		asset, ok := assets[key]
+		if !ok {
+			return nil, errors.New("Required Google credential path is missing")
+		}
 		if err := validate(asset); err != nil {
 			return nil, err
 		}
 	}
-	return []string{"PINPROFIT_GOOGLE_SA_FILE=" + sa, "PINPROFIT_GOOGLE_OAUTH_FILE=" + oauth}, nil
+	sa := assets["GOOGLE_SA_FILE"].Path
+	if sa == "" {
+		sa = filepath.Join(g.FileRoot, "service_account.json")
+	}
+	oauth := assets["GOOGLE_OAUTH_TOKEN_PATH"].Path
+	if sa == oauth {
+		return nil, errors.New("Google credential paths must be distinct")
+	}
+	container := func(path string) string {
+		rel, _ := filepath.Rel(g.FileRoot, path)
+		return "/app/google/" + filepath.ToSlash(rel)
+	}
+	return []string{"PINPROFIT_GOOGLE_ROOT=" + g.FileRoot, "PINPROFIT_GOOGLE_SA_CONTAINER_PATH=" + container(sa), "PINPROFIT_GOOGLE_OAUTH_CONTAINER_PATH=" + container(oauth)}, nil
+}
+
+// Check the resolved model, so stale Compose versions and overridden mounts fail closed.
+func validateGoogleCompose(run runner, env []string) error {
+	vars := map[string]string{}
+	for _, item := range env {
+		key, value, ok := strings.Cut(item, "=")
+		if ok {
+			vars[key] = value
+		}
+	}
+	root := vars["PINPROFIT_GOOGLE_ROOT"]
+	if root == "" {
+		return nil
+	}
+	output, err := run("--profile", "*", "config", "--format", "json")
+	if err != nil {
+		return errors.New("Cannot verify Google Compose configuration")
+	}
+	var model struct {
+		Services map[string]struct {
+			Labels  map[string]string `json:"labels"`
+			Volumes []struct {
+				Type     string `json:"type"`
+				Source   string `json:"source"`
+				Target   string `json:"target"`
+				ReadOnly bool   `json:"read_only"`
+			} `json:"volumes"`
+			Environment map[string]any `json:"environment"`
+		} `json:"services"`
+	}
+	if json.Unmarshal([]byte(output), &model) != nil {
+		return errors.New("Cannot verify Google Compose configuration")
+	}
+	for _, name := range []string{"text_generator", "pin_generator", "uniqualizer", "publisher", "warmer", "analytics"} {
+		service, ok := model.Services[name]
+		if !ok || service.Labels["com.pinprofit.google-auth-contract"] != "1" {
+			return errors.New("Incompatible Google Compose version")
+		}
+		mounted := false
+		for _, volume := range service.Volumes {
+			if volume.Type == "bind" && volume.Source == root && volume.Target == "/app/google" && volume.ReadOnly {
+				mounted = true
+			}
+		}
+		if !mounted || service.Environment["GOOGLE_OAUTH_TOKEN_PATH"] != vars["PINPROFIT_GOOGLE_OAUTH_CONTAINER_PATH"] || service.Environment["GOOGLE_SA_FILE"] != vars["PINPROFIT_GOOGLE_SA_CONTAINER_PATH"] {
+			return errors.New("Google Compose credential mount mismatch")
+		}
+	}
+	return nil
+}
+
+func systemctlRunner(ctx context.Context) runner {
+	return func(args ...string) (string, error) {
+		cmd := exec.CommandContext(ctx, "/usr/bin/systemctl", args...)
+		cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=C"}
+		out, err := cmd.Output()
+		return strings.TrimSpace(string(out)), err
+	}
+}
+
+func restartGoogleController(run runner) error {
+	const unit = "pinprofit-control.service"
+	state, err := run("show", unit, "--property=ActiveState", "--value")
+	if err != nil {
+		return err
+	}
+	if state == "inactive" {
+		return nil
+	}
+	if state != "active" {
+		return errors.New("controller is not in a stable state")
+	}
+	if _, err = run("restart", unit); err != nil {
+		return err
+	}
+	state, err = run("is-active", unit)
+	if err != nil || state != "active" {
+		return errors.New("controller did not become active")
+	}
+	return nil
 }
 
 type runner func(args ...string) (string, error)
