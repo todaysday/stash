@@ -303,9 +303,11 @@ func googleProfileGroup(g envfile.Group, profileSettings bool) bool {
 
 func aiFieldSection(key string) string {
 	switch key {
-	case "TEXT_OPENROUTER_MODEL":
+	case "TEXT_OPENROUTER_MODEL", "TEXT_OPENROUTER_MODE":
 		return "OpenRouter"
-	case "OPENROUTER_API_KEY", "PIN_FAL_MODEL", "CONSULTANT_OPENROUTER_MODEL":
+	case "PIN_OPENROUTER_MODEL", "PIN_OPENROUTER_MODE", "PIN_OPENROUTER_QUALITY":
+		return "OpenRouter (Images)"
+	case "OPENROUTER_API_KEY", "PIN_FAL_MODEL", "PIN_FAL_QUALITY", "CONSULTANT_OPENROUTER_MODEL":
 		return "OpenRouter (Fal)"
 	case "OPENAI_API_KEY", "CONSULTANT_OPENAI_MODEL":
 		return "OpenAI"
@@ -331,15 +333,21 @@ func profileDefault(group, key string) string {
 		case "LLM_PROVIDER":
 			return "openrouter"
 		case "PIN_FAL_MODEL":
-			return "fal-ai/gpt-image-2/edit"
+			return "openai/gpt-image-2.5/sunburst/edit"
 		case "PIN_OPENAI_MODEL":
-			return "gpt-image-2.6-sunburst"
+			return "gpt-image-2.5-sunburst"
 		case "CONSULTANT_OPENROUTER_MODEL":
 			return "openrouter/free"
 		case "CONSULTANT_OPENAI_MODEL":
 			return "gpt-6.1-terra"
 		case "TEXT_OPENROUTER_MODEL":
-			return "openai/gpt-4o-mini"
+			return "openai/gpt-6-luna"
+		case "PIN_OPENROUTER_MODEL":
+			return "openai/gpt-image-2.5-sunburst"
+		case "PIN_OPENROUTER_MODE":
+			return "fal"
+		case "TEXT_OPENROUTER_MODE":
+			return "standard"
 		case "TEXT_OPENAI_MODEL":
 			return "gpt-6-luna"
 		case "TEXT_OPENAI_MODE", "PIN_OPENAI_MODE":
@@ -348,7 +356,7 @@ func profileDefault(group, key string) string {
 			return "50"
 		case "PIN_OPENAI_BATCH_MAX_SIZE":
 			return "20"
-		case "PIN_OPENAI_QUALITY":
+		case "PIN_OPENAI_QUALITY", "PIN_OPENROUTER_QUALITY", "PIN_FAL_QUALITY":
 			return "low"
 		case "PIN_OPENAI_COMPLEXITY":
 			return "high"
@@ -365,6 +373,21 @@ func profileDefault(group, key string) string {
 
 func secretIsFilePath(key string) bool {
 	return strings.HasSuffix(key, "_FILE") || strings.HasSuffix(key, "_PATH")
+}
+
+func (row envRow) ChoiceLabel(value string) string {
+	if row.Key == "PIN_OPENROUTER_MODE" {
+		switch value {
+		case "fal":
+			return "Fal"
+		case "standard":
+			return "GPT Image через OpenRouter — Standard"
+		}
+	}
+	if value == "api_default" {
+		return "По умолчанию API"
+	}
+	return value
 }
 
 func makeEnvRows(g envfile.Group, values map[string]string, filter string, profileSettings bool) []envRow {
@@ -385,8 +408,8 @@ func makeEnvRows(g envfile.Group, values map[string]string, filter string, profi
 			keys = append(keys, "GOOGLE_AUTH_MODE", "GOOGLE_SA_FILE", "GOOGLE_OAUTH_TOKEN_PATH")
 		}
 		if g.ID == "ai" {
-			keys = append(keys, "LLM_PROVIDER", "OPENROUTER_API_KEY", "PIN_FAL_MODEL", "CONSULTANT_OPENROUTER_MODEL",
-				"TEXT_OPENROUTER_MODEL", "OPENAI_API_KEY", "PIN_OPENAI_MODEL", "CONSULTANT_OPENAI_MODEL", "TEXT_OPENAI_MODEL",
+			keys = append(keys, "LLM_PROVIDER", "OPENROUTER_API_KEY", "PIN_FAL_MODEL", "PIN_FAL_QUALITY", "CONSULTANT_OPENROUTER_MODEL",
+				"TEXT_OPENROUTER_MODEL", "TEXT_OPENROUTER_MODE", "PIN_OPENROUTER_MODEL", "PIN_OPENROUTER_MODE", "PIN_OPENROUTER_QUALITY", "OPENAI_API_KEY", "PIN_OPENAI_MODEL", "CONSULTANT_OPENAI_MODEL", "TEXT_OPENAI_MODEL",
 				"TEXT_OPENAI_MODE", "TEXT_OPENAI_BATCH_MAX_SIZE", "PIN_OPENAI_MODE", "PIN_OPENAI_QUALITY", "PIN_OPENAI_COMPLEXITY", "PIN_OPENAI_BATCH_MAX_SIZE",
 				"OPENAI_BATCH_MAX_RETRIES", "OPENAI_BATCH_RETRY_DELAY", "OPENAI_BATCH_POLL_INTERVAL", "OPENAI_BATCH_STALL_ALERT_MIN")
 		}
@@ -411,7 +434,7 @@ func makeEnvRows(g envfile.Group, values map[string]string, filter string, profi
 			choices = []string{"oauth", "service_account"}
 		}
 		if profileSettings && g.ID == "ai" {
-			if predefined := envfile.OpenAIChoices(key); len(predefined) > 0 {
+			if predefined := envfile.AIChoices(key); len(predefined) > 0 {
 				choices = predefined
 			}
 		}
@@ -458,7 +481,7 @@ func makeEnvRows(g envfile.Group, values map[string]string, filter string, profi
 			description = "Timezone for Telegram publishing schedule. Default: GMT+8."
 		}
 		if profileSettings && g.ID == "pin_generator" && key == "PIN_IMAGE_SIZE" && description == "" {
-			description = "Image output size shared by Fal and OpenAI. Effective default: 1024x1824."
+			description = "Image output size shared by Fal, OpenRouter and OpenAI. Effective default: 1024x1824."
 		}
 		if profileSettings && g.ID == "ai" && key == "PIN_FAL_MODEL" && description == "" {
 			description = "Fal endpoint for Pinterest pin image generation."
@@ -475,6 +498,19 @@ func makeEnvRows(g envfile.Group, values map[string]string, filter string, profi
 		}
 		if profileSettings && g.ID == "ai" {
 			switch key {
+			case "TEXT_OPENROUTER_MODE":
+				description = "Standard runs synchronously. Batch runs asynchronously using the shared batch settings."
+			case "PIN_OPENROUTER_MODE":
+				label = "Генерация пинов (PIN_OPENROUTER_MODE)"
+				description = "Fal использует FAL_KEY. GPT Image использует OPENROUTER_API_KEY. Оба варианта используют референсы профиля."
+			case "PIN_OPENROUTER_MODEL":
+				label, description = "Модель OpenRouter", "Генерация пинов через OpenRouter Standard."
+			case "PIN_FAL_QUALITY", "PIN_OPENROUTER_QUALITY":
+				label = "Качество Fal"
+				if key == "PIN_OPENROUTER_QUALITY" {
+					label = "Качество OpenRouter"
+				}
+				description = "По умолчанию low. Уровни xhigh и max доступны для GPT Image 2.5 и 2.6."
 			case "TEXT_OPENAI_MODE", "PIN_OPENAI_MODE":
 				description = "Standard runs synchronously. Flex may wait and Batch runs asynchronously; both offer 50% discount for eligible pricing. Batch sends remaining items immediately."
 			case "TEXT_OPENAI_BATCH_MAX_SIZE", "PIN_OPENAI_BATCH_MAX_SIZE":
@@ -502,10 +538,16 @@ func makeEnvRows(g envfile.Group, values map[string]string, filter string, profi
 			Secret: secret, SecretFilled: secretFilled, Exists: exists, File: file, FileUpload: file && asset.Upload(), PathOnly: pathOnly, EffectiveDefault: effectiveDefault, Choices: choices})
 	}
 	if profileSettings && g.ID == "ai" {
-		sectionOrder := map[string]int{"Shared AI settings": 0, "OpenRouter (Fal)": 1, "OpenRouter": 2, "OpenAI": 3, "OpenAI: Text Generator & Uniqualizer": 4, "OpenAI: Pin Generator": 5, "OpenAI: Batch": 6}
+		sectionOrder := map[string]int{"Shared AI settings": 0, "OpenRouter (Fal)": 1, "OpenRouter": 2, "OpenRouter (Images)": 3, "OpenAI": 4, "OpenAI: Text Generator & Uniqualizer": 5, "OpenAI: Pin Generator": 6, "OpenAI: Batch": 7}
 		slices.SortStableFunc(rows, func(a, b envRow) int {
 			if sectionOrder[a.Section] != sectionOrder[b.Section] {
 				return sectionOrder[a.Section] - sectionOrder[b.Section]
+			}
+			if a.Key == "TEXT_OPENROUTER_MODEL" && b.Key == "TEXT_OPENROUTER_MODE" {
+				return -1
+			}
+			if b.Key == "TEXT_OPENROUTER_MODEL" && a.Key == "TEXT_OPENROUTER_MODE" {
+				return 1
 			}
 			return strings.Compare(a.Key, b.Key)
 		})

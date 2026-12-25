@@ -389,7 +389,7 @@ func (w *Workspace) Save(group, version, key, value string, remove bool) error {
 		return errors.New("unknown env group")
 	}
 	if group == "ai" && !remove {
-		if err := validateOpenAISetting(key, value); err != nil {
+		if err := validateAISetting(key, value); err != nil {
 			return err
 		}
 	}

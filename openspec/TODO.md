@@ -29,3 +29,5 @@
 - [ ] OAI-STASH-02 — После успешной Linux amd64 сборки и Go race suite на Voyar выполнить авторизованную проверку Save/Apply на тестовой установке с согласованным manifest. Проверить pending при сбое, сохранение активных заказов и автоматическое продолжение после успешной проверки устранения причины. Production не обновлять.
 - [x] OAI-STASH-03 — Полный `go test -race ./...` прошёл на Voyar с изолированной сетью и временным localhost-пробросом PostgreSQL; локальный запуск не смог запустить Docker daemon.
 - [ ] OAI-STASH-04 — Настроить `apply_signal_dir` и общий UID/доступ Stash и workers к batch-shared (0700, marker 0600); проверить успешный и неуспешный Apply, отказ записи marker, совпадение результата Apply с persistent history, pending retry и возобновление на реальной тестовой установке. Сборка и локальные тесты не проверяют Docker mount, production permissions и восстановление worker.
+
+- [ ] OR-STASH-01 — Проверить пользовательский Save/Apply с произвольными совместимыми ID Fal и OpenRouter и отдельным качеством на тестовой установке.

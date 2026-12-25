@@ -89,3 +89,17 @@ Apply now records history after signal publishing and retry-state handling, so r
 ## Google Apply controller restart timeout — 2026-12-17
 
 Separated the 90-second Compose budget from a bounded 30-second controller restart context, so slow Compose work cannot consume systemctl's time budget. Workspace Apply now gives the helper an overall 125-second budget for both phases while still inheriting any earlier request cancellation/deadline. Added regression coverage for independent controller context and total helper budget. Code Simplifier reviewed the timeout setup and test; removed redundant canceled-context setup, with no further simplification needed. `go test ./app/envfile ./app/server/web` and `git diff --check` passed.
+
+## OpenRouter generation settings — 2026-12-25
+
+Shared AI exposes OpenRouter text and pin models and modes. Pin defaults to Fal. Existing OpenAI batch tuning and image quality and size settings remain available for shared use. Save and Apply validate configured AI settings, with unset values retaining runtime defaults. Code Simplifier reviewed the changed settings and UI ordering. Focused Go tests and git diff checks passed. The OpenRouter image model ID was verified against the public image model catalog.
+
+В Shared AI для PIN_OPENROUTER_MODE отображаются Fal, GPT Image через OpenRouter — Standard и Batch. Проверены подписи, выбранный вариант и значения формы. go test ./envfile ./server/web ./server и git diff --check прошли.
+
+Shared AI — свободный ввод ID модели и отдельные списки качества Fal и OpenRouter Standard. У обоих GPT Image 2.5 Sunburst low по умолчанию. Убран неподдерживаемый OpenRouter Batch для картинок с референсами и поля публичных URL. Текстовый Batch сохранён. Прошли 432 Python-теста и Go-тесты envfile, server/web, server. Платных запросов не было.
+
+Прямой OpenAI — исправлена проверка Apply в Stash: неактивные поля Fal и OpenRouter не блокируют OpenAI. Проверены сохранение параметров Standard/Batch и Flex, 469 Python-тестов и go test ./envfile ./server/web ./server прошли. Платных запросов не было.
+
+Прямой OpenAI — для пинов по умолчанию gpt-image-2.5-sunburst, low. Текст OpenRouter — openai/gpt-6-luna. Проверены 380 Python-тестов, Compose и Go-пакеты envfile, server/web, server. Рабочие настройки сервера не менялись.
+
+Code Simplifier перед коммитом — упрощён порядок полей модели и режима OpenRouter. Проверены свободный ввод ID, качество и независимость прямого OpenAI при Apply. Go-тесты envfile, server/web и server прошли.

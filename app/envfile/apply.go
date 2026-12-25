@@ -461,6 +461,11 @@ func stageInputs(dir string, uid int, m Manifest, p ApplyPolicy, req ApplyReques
 		if req.Expected[g.ID] != Digest(snap.Data) {
 			return nil, nil, ErrVersion
 		}
+		if g.ID == "ai" && slices.Contains(req.Groups, g.ID) {
+			if err := validateAISettings(snap.Doc.Values); err != nil {
+				return nil, nil, err
+			}
+		}
 		staged := filepath.Join(dir, g.ID+".env")
 		if err := os.WriteFile(staged, snap.Data, 0600); err != nil {
 			return nil, nil, errors.New("cannot stage env input")

@@ -187,7 +187,7 @@ func TestProfileAIProviderFieldsAndPinGeneratorScope(t *testing.T) {
 		"TEXT_OPENROUTER_MODEL": "openrouter-text", "TEXT_OPENAI_MODEL": "openai-text",
 	}
 	aiRows := makeEnvRows(aiGroup, aiValues, "", true)
-	require.Len(t, aiRows, 19)
+	require.Len(t, aiRows, 24)
 	aiByKey := make(map[string]envRow, len(aiRows))
 	for _, row := range aiRows {
 		aiByKey[row.Key] = row
@@ -216,11 +216,11 @@ func TestProfileAIProviderFieldsAndPinGeneratorScope(t *testing.T) {
 	for _, row := range defaults {
 		defaultsByKey[row.Key] = row
 	}
-	require.Equal(t, "fal-ai/gpt-image-2/edit", defaultsByKey["PIN_FAL_MODEL"].DefaultValue)
-	require.Equal(t, "gpt-image-2.6-sunburst", defaultsByKey["PIN_OPENAI_MODEL"].DefaultValue)
+	require.Equal(t, "openai/gpt-image-2.5/sunburst/edit", defaultsByKey["PIN_FAL_MODEL"].DefaultValue)
+	require.Equal(t, "gpt-image-2.5-sunburst", defaultsByKey["PIN_OPENAI_MODEL"].DefaultValue)
 	require.Equal(t, "openrouter/free", defaultsByKey["CONSULTANT_OPENROUTER_MODEL"].DefaultValue)
 	require.Equal(t, "gpt-6.1-terra", defaultsByKey["CONSULTANT_OPENAI_MODEL"].DefaultValue)
-	require.Equal(t, "openai/gpt-4o-mini", defaultsByKey["TEXT_OPENROUTER_MODEL"].DefaultValue)
+	require.Equal(t, "openai/gpt-6-luna", defaultsByKey["TEXT_OPENROUTER_MODEL"].DefaultValue)
 	require.Equal(t, "gpt-6-luna", defaultsByKey["TEXT_OPENAI_MODEL"].DefaultValue)
 	require.Empty(t, makeEnvRows(envfile.Group{ID: "text_generator"}, map[string]string{"TEXT_GEN_MODEL": "legacy"}, "", true))
 	uniqRows := makeEnvRows(envfile.Group{ID: "uniqualizer"}, map[string]string{"UNIQ_MODEL": "legacy", "UNIQ_MIN_SOURCE_ROW": "4"}, "", true)
@@ -545,7 +545,7 @@ func TestOpenAISettingsDefaultsChoicesAndSaveValidation(t *testing.T) {
 	for _, row := range rows {
 		byKey[row.Key] = row
 	}
-	defaults := map[string]string{"TEXT_OPENAI_MODEL": "gpt-6-luna", "TEXT_OPENAI_MODE": "standard", "TEXT_OPENAI_BATCH_MAX_SIZE": "50", "PIN_OPENAI_MODEL": "gpt-image-2.6-sunburst", "PIN_OPENAI_MODE": "standard", "PIN_OPENAI_QUALITY": "low", "PIN_OPENAI_COMPLEXITY": "high", "PIN_OPENAI_BATCH_MAX_SIZE": "20", "OPENAI_BATCH_MAX_RETRIES": "2", "OPENAI_BATCH_RETRY_DELAY": "60", "OPENAI_BATCH_POLL_INTERVAL": "30", "OPENAI_BATCH_STALL_ALERT_MIN": "60"}
+	defaults := map[string]string{"TEXT_OPENROUTER_MODEL": "openai/gpt-6-luna", "TEXT_OPENROUTER_MODE": "standard", "PIN_OPENROUTER_MODEL": "openai/gpt-image-2.5-sunburst", "PIN_OPENROUTER_MODE": "fal", "TEXT_OPENAI_MODEL": "gpt-6-luna", "TEXT_OPENAI_MODE": "standard", "TEXT_OPENAI_BATCH_MAX_SIZE": "50", "PIN_OPENAI_MODEL": "gpt-image-2.5-sunburst", "PIN_OPENAI_MODE": "standard", "PIN_OPENAI_QUALITY": "low", "PIN_OPENAI_COMPLEXITY": "high", "PIN_OPENAI_BATCH_MAX_SIZE": "20", "OPENAI_BATCH_MAX_RETRIES": "2", "OPENAI_BATCH_RETRY_DELAY": "60", "OPENAI_BATCH_POLL_INTERVAL": "30", "OPENAI_BATCH_STALL_ALERT_MIN": "60"}
 	clean := map[string]envRow{}
 	for _, row := range makeEnvRows(group, nil, "", true) {
 		clean[row.Key] = row
@@ -555,9 +555,11 @@ func TestOpenAISettingsDefaultsChoicesAndSaveValidation(t *testing.T) {
 	}
 	require.Equal(t, "custom-model", byKey["TEXT_OPENAI_MODEL"].Value)
 	require.Empty(t, byKey["OPENAI_API_KEY"].Value)
+	require.Equal(t, []string{"standard", "batch"}, byKey["TEXT_OPENROUTER_MODE"].Choices)
+	require.Equal(t, []string{"fal", "standard"}, byKey["PIN_OPENROUTER_MODE"].Choices)
 	require.Contains(t, byKey["PIN_OPENAI_QUALITY"].Choices, "api_default")
 	require.Contains(t, byKey["PIN_OPENAI_COMPLEXITY"].Choices, "api_default")
-	invalid := map[string][]string{"TEXT_OPENAI_MODEL": {" "}, "PIN_OPENAI_MODEL": {""}, "TEXT_OPENAI_MODE": {"bad"}, "PIN_OPENAI_MODE": {"flex"}, "PIN_OPENAI_QUALITY": {"auto"}, "PIN_OPENAI_COMPLEXITY": {"max"}, "TEXT_OPENAI_BATCH_MAX_SIZE": {"0", "50001", "1.5"}, "PIN_OPENAI_BATCH_MAX_SIZE": {"0", "50001"}, "OPENAI_BATCH_MAX_RETRIES": {"-1", "999999999999999999999999999"}, "OPENAI_BATCH_RETRY_DELAY": {"0"}, "OPENAI_BATCH_POLL_INTERVAL": {"0"}, "OPENAI_BATCH_STALL_ALERT_MIN": {"0"}}
+	invalid := map[string][]string{"TEXT_OPENROUTER_MODEL": {" "}, "PIN_OPENROUTER_MODEL": {""}, "TEXT_OPENROUTER_MODE": {"flex"}, "PIN_OPENROUTER_MODE": {"bad"}, "TEXT_OPENAI_MODEL": {" "}, "PIN_OPENAI_MODEL": {""}, "TEXT_OPENAI_MODE": {"bad"}, "PIN_OPENAI_MODE": {"flex"}, "PIN_OPENAI_QUALITY": {"auto"}, "PIN_OPENAI_COMPLEXITY": {"max"}, "TEXT_OPENAI_BATCH_MAX_SIZE": {"0", "50001", "1.5"}, "PIN_OPENAI_BATCH_MAX_SIZE": {"0", "50001"}, "OPENAI_BATCH_MAX_RETRIES": {"-1", "999999999999999999999999999"}, "OPENAI_BATCH_RETRY_DELAY": {"0"}, "OPENAI_BATCH_POLL_INTERVAL": {"0"}, "OPENAI_BATCH_STALL_ALERT_MIN": {"0"}}
 	for key, values := range invalid {
 		for _, value := range values {
 			require.ErrorContains(t, workspace.Save("ai", envfile.Digest(initial), key, value, false), key)
@@ -567,7 +569,7 @@ func TestOpenAISettingsDefaultsChoicesAndSaveValidation(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, initial, after)
 	require.NoError(t, workspace.Save("ai", envfile.Digest(initial), "OPENAI_API_KEY", "", false))
-	for _, pair := range [][2]string{{"PIN_OPENAI_QUALITY", "api_default"}, {"PIN_OPENAI_COMPLEXITY", "api_default"}, {"OPENAI_BATCH_MAX_RETRIES", "0"}, {"TEXT_OPENAI_BATCH_MAX_SIZE", "50000"}} {
+	for _, pair := range [][2]string{{"TEXT_OPENROUTER_MODE", "batch"}, {"PIN_OPENROUTER_MODE", "standard"}, {"PIN_OPENROUTER_MODEL", "vendor/custom-image"}, {"PIN_FAL_MODEL", "vendor/custom/edit"}, {"PIN_OPENAI_QUALITY", "api_default"}, {"PIN_OPENAI_COMPLEXITY", "api_default"}, {"OPENAI_BATCH_MAX_RETRIES", "0"}, {"TEXT_OPENAI_BATCH_MAX_SIZE", "50000"}} {
 		current, err := os.ReadFile(path)
 		require.NoError(t, err)
 		require.NoError(t, workspace.Save("ai", envfile.Digest(current), pair[0], pair[1], false))
@@ -583,6 +585,18 @@ func TestOpenAISettingsDefaultsChoicesAndSaveValidation(t *testing.T) {
 	require.NoError(t, err)
 	var body bytes.Buffer
 	require.NoError(t, tmpl.ExecuteTemplate(&body, "env.html", envPage{Groups: []envGroup{{Group: group, Rows: makeEnvRows(group, parsed.Values, "", true), Write: true}}}))
+	require.Contains(t, body.String(), `value="fal">Fal</option>`)
+	require.Contains(t, body.String(), `value="standard" selected>GPT Image через OpenRouter — Standard</option>`)
+	require.NotContains(t, body.String(), "OpenRouter — Batch")
+	for key, model := range map[string]string{"PIN_OPENROUTER_MODEL": "vendor/custom-image", "PIN_FAL_MODEL": "vendor/custom/edit"} {
+		require.Empty(t, clean[key].Choices)
+		require.Equal(t, model, parsed.Values[key])
+		require.Contains(t, body.String(), `<textarea name="value" rows="2">`+model+`</textarea>`)
+	}
+	for _, key := range []string{"PIN_OPENROUTER_QUALITY", "PIN_FAL_QUALITY"} {
+		require.Equal(t, "low", clean[key].DefaultValue)
+		require.Equal(t, []string{"low", "medium", "high", "xhigh", "max", "auto"}, clean[key].Choices)
+	}
 	require.Equal(t, 2, strings.Count(body.String(), `value="api_default" selected>По умолчанию API`))
 	require.NotContains(t, body.String(), "existing-secret")
 }
